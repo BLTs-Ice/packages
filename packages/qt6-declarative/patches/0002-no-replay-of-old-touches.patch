@@ -1,0 +1,125 @@
+diff --git a/src/quick/util/qquickdeliveryagent.cpp b/src/quick/util/qquickdeliveryagent.cpp
+index 0dfdd76..31a7894 100644
+--- a/src/quick/util/qquickdeliveryagent.cpp
++++ b/src/quick/util/qquickdeliveryagent.cpp
+@@ -21,12 +21,108 @@
+ 
+ #include <QtCore/qpointer.h>
+ #include <QtCore/qvarlengtharray.h>
++#include <QtCore/qelapsedtimer.h>
++#include <QtCore/qset.h>
+ 
+ #include <algorithm>
+ #include <memory>
+ 
+ QT_BEGIN_NAMESPACE
+ 
++// Orchard: no replay of old touches. A window that hung (a busy main thread,
++// memory pressure) got every tap made meanwhile from its input queue once it
++// ran again, seconds late, on a screen that had changed: five taps on an app
++// launched it five times. A touch or click that arrives more than
++// orchardStaleInputMs after it was made is dropped, with the rest of its
++// sequence (its moves and its release). Keys are still delivered: text typed
++// during a hang arrives. Lateness is measured against the least lateness
++// seen, as the compositor's clock may differ from ours by a constant.
++namespace {
++constexpr qint64 orchardStaleInputMs = 500;
++
++struct OrchardInputClock {
++    bool known = false;
++    qint64 baseline = 0;
++    QSet<int> droppedPoints;
++    bool droppedMouse = false;
++};
++
++OrchardInputClock &orchardInputClock()
++{
++    static OrchardInputClock clock;
++    return clock;
++}
++
++bool orchardLate(const QInputEvent *event)
++{
++    const quint64 timestamp = event->timestamp();
++    if (!timestamp)
++        return false;
++    QElapsedTimer now;
++    now.start();
++    // Compositors send 32-bit millisecond times; compare modulo 2^32.
++    const qint64 lateness = qint32(quint32(now.msecsSinceReference()) - quint32(timestamp));
++    auto &clock = orchardInputClock();
++    if (!clock.known || lateness < clock.baseline) {
++        clock.baseline = lateness;
++        clock.known = true;
++    }
++    return lateness - clock.baseline > orchardStaleInputMs;
++}
++
++// True when EVENT is a stale touch or click, or the rest of one: drop it.
++bool orchardDropStale(QEvent *event)
++{
++    auto &clock = orchardInputClock();
++    switch (event->type()) {
++    case QEvent::TouchBegin:
++    case QEvent::TouchUpdate:
++    case QEvent::TouchEnd: {
++        auto *touch = static_cast<QTouchEvent *>(event);
++        bool allDropped = !touch->points().isEmpty();
++        for (const auto &point : touch->points())
++            allDropped = allDropped && clock.droppedPoints.contains(point.id());
++        const bool drop = allDropped || (event->type() == QEvent::TouchBegin && orchardLate(touch))
++            || (event->type() == QEvent::TouchUpdate && touch->points().size() == 1
++                && touch->points().first().state() == QEventPoint::Pressed && orchardLate(touch));
++        if (drop) {
++            for (const auto &point : touch->points()) {
++                if (point.state() == QEventPoint::Released)
++                    clock.droppedPoints.remove(point.id());
++                else
++                    clock.droppedPoints.insert(point.id());
++            }
++            if (event->type() == QEvent::TouchEnd)
++                clock.droppedPoints.clear();
++            return true;
++        }
++        if (event->type() != QEvent::TouchEnd)
++            orchardLate(touch); // keeps the baseline current
++        return false;
++    }
++    case QEvent::MouseButtonPress:
++    case QEvent::MouseButtonDblClick:
++        if (orchardLate(static_cast<QInputEvent *>(event))) {
++            clock.droppedMouse = true;
++            return true;
++        }
++        clock.droppedMouse = false;
++        return false;
++    case QEvent::MouseMove:
++        return clock.droppedMouse && static_cast<QMouseEvent *>(event)->buttons() != Qt::NoButton;
++    case QEvent::MouseButtonRelease:
++        if (clock.droppedMouse) {
++            if (static_cast<QMouseEvent *>(event)->buttons() == Qt::NoButton)
++                clock.droppedMouse = false;
++            return true;
++        }
++        return false;
++    default:
++        return false;
++    }
++}
++} // namespace
++
+ Q_LOGGING_CATEGORY(lcTouch, "qt.quick.touch")
+ Q_STATIC_LOGGING_CATEGORY(lcTouchCmprs, "qt.quick.touch.compression")
+ Q_LOGGING_CATEGORY(lcTouchTarget, "qt.quick.touch.target")
+@@ -917,6 +1013,11 @@ bool QQuickDeliveryAgent::event(QEvent *ev)
+     d->currentEventDeliveryAgent = this;
+     auto cleanup = qScopeGuard([d] { d->currentEventDeliveryAgent = nullptr; });
+ 
++    if (orchardDropStale(ev)) {
++        ev->accept();
++        return true;
++    }
++
+     switch (ev->type()) {
+     case QEvent::MouseButtonPress:
+     case QEvent::MouseButtonRelease:

@@ -210,7 +210,10 @@ class Plan(unittest.TestCase):
         self.assertTrue(caches['wpewebkit'])
         # WebKit's armv7h build compiles with the runner's 64-bit clang, its aarch64 build as before.
         native = {(b['package'], b['arch']) for b in builds if b['native_clang']}
-        self.assertEqual(native, {('wpewebkit', 'armv7h')})
+        self.assertEqual(native, {('qt6-declarative', 'armv7h'), ('wpewebkit', 'armv7h')})
+        # QtQuick: long enough for a compiler cache, and its armv7h build likewise native.
+        self.assertTrue(caches['qt6-declarative'])
+        self.assertEqual(timeouts['qt6-declarative'], 330)
 
     def test_a_package_without_a_recipe_is_dropped_from_the_index(self):
         published = self.everything()
@@ -574,6 +577,83 @@ class Publish(unittest.TestCase):
                     'orchard.db', 'built.json', 'labwc-1.0.20.2-1-aarch64.pkg.tar.zst',
                     'labwc-1.0.20.2-2-aarch64.pkg.tar.zst', 'labwc-1.0.20.2-3-aarch64.pkg.tar.zst']))
         self.assertEqual(output.getvalue().split(), ['labwc-1.0.20.2-1-aarch64.pkg.tar.zst'])
+
+
+class QtFollowsArch(unittest.TestCase):
+    """qt6-declarative follows qt6-base's version in Arch Linux ARM: QtQuick uses Qt's private API."""
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.packages = Path(self.directory.name)
+        shutil.copytree(ROOT / 'packages/qt6-declarative', self.packages / 'qt6-declarative')
+        self.archive = b'the 6.12.2 archive'
+        self.digest = hashlib.sha256(self.archive).hexdigest()
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def database(self, version):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w:gz') as tar:
+            for name in ('qt6-base', 'qt6-declarative'):
+                desc = f'%FILENAME%\n{name}-{version}-aarch64.pkg.tar.xz\n\n%NAME%\n{name}\n\n%VERSION%\n{version}\n'.encode()
+                member = tarfile.TarInfo(f'{name}-{version}/desc')
+                member.size = len(desc)
+                tar.addfile(member, io.BytesIO(desc))
+        return data.getvalue()
+
+    def follow(self, version, digest=None, patches=None, failing=0):
+        calls = []
+        def fetch(url, binary=True, **_):
+            calls.append(url)
+            if url.endswith('extra.db'):
+                if len([c for c in calls if c.endswith('extra.db')]) <= failing:
+                    raise pkgrepo.URLError('no answer')
+                return self.database(version)
+            if url.endswith('.sha256'):
+                return f'{digest or self.digest}  qtdeclarative-everywhere-src-x.tar.xz\n'
+            return self.archive
+        with mock.patch.object(pkgrepo, 'PACKAGES', self.packages), \
+                mock.patch.object(pkgrepo, 'fetch', fetch), \
+                mock.patch.object(pkgrepo, 'patches_apply', patches or (lambda *a: None)), \
+                mock.patch('sys.stdout', io.StringIO()):
+            moved = pkgrepo.arch_follow('qt6-declarative')
+            pkgrepo.check()
+            return moved, pkgrepo.recipe('qt6-declarative'), pkgrepo.pin('qt6-declarative'), calls
+
+    def test_a_new_qt_base_moves_the_recipe(self):
+        moved, built, pin, calls = self.follow('6.12.2-1')
+        self.assertTrue(moved)
+        self.assertEqual(built['version'], '1:6.12.2-1')
+        self.assertIn(self.digest, built['text'])
+        self.assertEqual((pin['version'], pin['sha256']), ('6.12.2', self.digest))
+        self.assertEqual(pin['url'], 'https://download.qt.io/official_releases/qt/6.12/6.12.2/submodules/'
+                                     'qtdeclarative-everywhere-src-6.12.2.tar.xz')
+
+    def test_the_same_version_or_only_a_new_arch_pkgrel_moves_nothing(self):
+        moved, built, _, calls = self.follow('6.12.1-3')
+        self.assertFalse(moved)
+        self.assertEqual(built['pkgver'], '6.12.1')
+        self.assertFalse(any(url.endswith('.tar.xz') for url in calls))
+
+    def test_the_next_mirror_answers_when_one_does_not(self):
+        moved, _, _, calls = self.follow('6.12.2-1', failing=1)
+        self.assertTrue(moved)
+        self.assertEqual(len([url for url in calls if url.endswith('extra.db')]), 2)
+
+    def test_an_archive_unlike_its_published_checksum_moves_nothing(self):
+        with self.assertRaises(pkgrepo.FollowError):
+            self.follow('6.12.2-1', digest='0' * 64)
+        self.assertIn('pkgver=6.12.1', (self.packages / 'qt6-declarative/arch/PKGBUILD').read_text())
+
+    def test_a_patch_that_no_longer_applies_moves_nothing(self):
+        def patches(*_):
+            raise pkgrepo.FollowError('0001 does not apply')
+        with self.assertRaises(pkgrepo.FollowError):
+            self.follow('6.12.2-1', patches=patches)
+        self.assertEqual(pkgrepo.json.loads((self.packages / 'qt6-declarative/source.json').read_text())['version'], '6.12.1')
+
+    def test_the_recipe_pins_qt_base_to_its_own_version(self):
+        self.assertIn('"qt6-base=$pkgver"', (ROOT / 'packages/qt6-declarative/arch/PKGBUILD').read_text())
 
 
 if __name__ == '__main__':

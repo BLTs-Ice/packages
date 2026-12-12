@@ -154,8 +154,11 @@ exit "${QUICKSHELL_STATUS:-0}"
         self.assertIn('Qt runtime 6.12.1', result.stdout)
 
     def test_qt_and_quickshell_stay_outside_the_orchard_repository(self):
+        # Except qt6-declarative: touch flicks as on a tablet in every Qt Quick
+        # app (packages/qt6-declarative), pinned to qt6-base's exact version.
         for package in ('quickshell', *self.QT_PACKAGES):
-            self.assertFalse((ROOT / 'packages' / package).exists(), package)
+            if package != 'qt6-declarative':
+                self.assertFalse((ROOT / 'packages' / package).exists(), package)
         text = VERIFY.read_text()
         installed = text.index('pacman -Qk "${ours[@]}"')
         checked = text.index('\nverify_armv7_omarchy_runtime\n', installed)

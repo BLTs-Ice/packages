@@ -1,0 +1,335 @@
+diff --git a/src/quick/items/qquickflickable.cpp b/src/quick/items/qquickflickable.cpp
+index d19ae18..ae40b30 100644
+--- a/src/quick/items/qquickflickable.cpp
++++ b/src/quick/items/qquickflickable.cpp
+@@ -24,6 +24,8 @@
+ #include <QtGui/qstylehints.h>
+ #include <QtGui/qaccessible.h>
+ #include <QtCore/qmath.h>
++#include <QtCore/qhash.h>
++#include <QtCore/qvarlengtharray.h>
+ #include <qpa/qplatformtheme.h>
+ 
+ #include <math.h>
+@@ -41,6 +43,174 @@ Q_STATIC_LOGGING_CATEGORY(lcVel, "qt.quick.flickable.velocity")
+ // will ensure the Flickable retains the grab on consecutive flicks.
+ static const int RetainGrabVelocity = 100;
+ 
++// Orchard: touch flicks as on a tablet. A flick glides at the finger's speed
++// with no limit; for 0.4 s after the release it keeps nearly all of it (so a
++// flick that follows builds on it), then it brakes the harder the faster it
++// goes. A flick within 0.7 s of the previous one, the same way, starts from
++// that flick's speed plus its own, and adds its own speed once more for each
++// flick before it in the row. Dragged past an edge the content stretches
++// with growing resistance (at most 0.3 of the view); at an edge a glide, or
++// content let go past it, springs back (critically damped). The glide is
++// laid out as 16 ms steps on the timeline, so flicking and movement signals
++// behave as before. The state lives beside AxisData, so the private class
++// keeps its layout for modules built against it.
++namespace {
++constexpr qreal orchardCruiseTime = 0.4;          // s after the release
++constexpr qreal orchardCruiseTimeConstant = 1.5;  // s
++constexpr qreal orchardBrakeTimeConstant = 0.35;  // s
++constexpr qreal orchardBrakeReference = 8000;     // px/s
++constexpr qreal orchardStopVelocity = 15;         // px/s
++constexpr qreal orchardSpringOmega = 18;          // 1/s
++constexpr qreal orchardEdgeEntryVelocity = 5000;  // px/s, a glide reaching an edge
++constexpr qreal orchardReleaseOverVelocity = 4000; // px/s, let go past an edge
++constexpr qreal orchardBandShare = 0.3;           // of the view
++constexpr qreal orchardBandFactor = 0.55;
++constexpr qint64 orchardChainWindow = 700;        // ms between releases
++constexpr int orchardStepMs = 16;
++constexpr int orchardSubsteps = 4;
++constexpr qreal orchardMaxGlide = 10;             // s
++
++struct OrchardAxisState {
++    bool glide = false;
++    qreal lastVelocity = 0;
++    qint64 lastRelease = 0;
++    int chain = 0;
++    // The finger's recent positions on this axis: (timestamp ms, position).
++    QVarLengthArray<std::pair<qint64, qreal>, 32> track;
++};
++
++using OrchardStates = QHash<const void *, OrchardAxisState>;
++Q_GLOBAL_STATIC(OrchardStates, orchardStates)
++
++OrchardAxisState &orchardState(const void *axis)
++{
++    static OrchardAxisState gone; // only after the table is destroyed, at exit
++    auto *states = orchardStates();
++    return states ? (*states)[axis] : gone;
++}
++
++// How far content dragged OVER units past an edge is drawn past it.
++qreal orchardBand(qreal over, qreal viewSize)
++{
++    const qreal limit = qMax<qreal>(1, viewSize * orchardBandShare);
++    return (1 - 1 / (over * orchardBandFactor / limit + 1)) * limit;
++}
++
++// Spring from POS moving at VELOCITY to TARGET, as 16 ms steps.
++void orchardSpring(QQuickTimeLine &timeline, QQuickTimeLineValue &value, qreal pos, qreal velocity, qreal target)
++{
++    const qreal step = orchardStepMs / 1000.0 / orchardSubsteps;
++    qreal t = 0;
++    bool done = false;
++    while (!done && t < orchardMaxGlide) {
++        for (int i = 0; i < orchardSubsteps && !done; ++i) {
++            const qreal x = pos - target;
++            velocity += (-orchardSpringOmega * orchardSpringOmega * x - 2 * orchardSpringOmega * velocity) * step;
++            pos += velocity * step;
++            t += step;
++            if (qAbs(pos - target) < 0.5 && qAbs(velocity) < 20) {
++                pos = target;
++                done = true;
++            }
++        }
++        timeline.move(value, done ? target : pos, QEasingCurve(QEasingCurve::Linear), orchardStepMs);
++    }
++    if (!done)
++        timeline.move(value, target, QEasingCurve(QEasingCurve::Linear), orchardStepMs);
++}
++
++// The glide from POS at VELOCITY (px/s, + towards MINEXTENT) between the
++// extents, then the spring at an edge (or a stop there without OVERSHOOT).
++void orchardGlide(QQuickTimeLine &timeline, QQuickTimeLineValue &value, qreal pos, qreal velocity,
++                  qreal minExtent, qreal maxExtent, bool overshoot)
++{
++    if (maxExtent > minExtent)
++        maxExtent = minExtent;
++    if (pos > minExtent || pos < maxExtent) {
++        const qreal target = pos > minExtent ? minExtent : maxExtent;
++        orchardSpring(timeline, value, pos, qBound(-orchardReleaseOverVelocity, velocity, orchardReleaseOverVelocity), target);
++        return;
++    }
++    const qreal step = orchardStepMs / 1000.0 / orchardSubsteps;
++    qreal t = 0;
++    bool done = false;
++    while (!done && t < orchardMaxGlide) {
++        for (int i = 0; i < orchardSubsteps && !done; ++i) {
++            pos += velocity * step;
++            const qreal timeConstant = t < orchardCruiseTime
++                ? orchardCruiseTimeConstant
++                : orchardBrakeTimeConstant * qMin<qreal>(1, std::sqrt(orchardBrakeReference / qMax<qreal>(1, qAbs(velocity))));
++            velocity *= std::exp(-step / timeConstant);
++            t += step;
++            if (pos > minExtent || pos < maxExtent) {
++                const qreal edge = pos > minExtent ? minExtent : maxExtent;
++                if (!overshoot) {
++                    timeline.move(value, edge, QEasingCurve(QEasingCurve::Linear), orchardStepMs);
++                    return;
++                }
++                timeline.move(value, pos, QEasingCurve(QEasingCurve::Linear), orchardStepMs);
++                orchardSpring(timeline, value, pos, qBound(-orchardEdgeEntryVelocity, velocity, orchardEdgeEntryVelocity), edge);
++                return;
++            }
++            if (qAbs(velocity) < orchardStopVelocity)
++                done = true;
++        }
++        timeline.move(value, pos, QEasingCurve(QEasingCurve::Linear), orchardStepMs);
++    }
++}
++
++constexpr qint64 orchardStillWindow = 80;   // ms before the release
++constexpr qreal orchardStillDistance = 6;    // px in that time
++
++// The finger at POS at TIMESTAMP; RESTART on a press.
++void orchardTrack(const void *axis, qint64 timestamp, qreal pos, bool restart = false)
++{
++    auto &track = orchardState(axis).track;
++    if (restart)
++        track.clear();
++    while (!track.isEmpty() && track.first().first < timestamp - 4 * orchardStillWindow)
++        track.remove(0);
++    track.append({timestamp, pos});
++}
++
++// A finger that stopped before it let go flicks nothing: the release counts only
++// when it moved at least orchardStillDistance in the last orchardStillWindow, the
++// same way as VELOCITY. Otherwise the content stays where the finger left it.
++qreal orchardReleaseVelocity(const void *axis, qreal velocity, qint64 timestamp, qreal pos)
++{
++    // Where the finger was orchardStillWindow before the release: the latest
++    // position at or before then (the press, if the touch is younger).
++    const auto &track = orchardState(axis).track;
++    qreal from = track.isEmpty() ? pos : track.first().second;
++    for (const auto &sample : track) {
++        if (sample.first > timestamp - orchardStillWindow)
++            break;
++        from = sample.second;
++    }
++    const qreal moved = pos - from;
++    if (qAbs(moved) < orchardStillDistance || (moved > 0) != (velocity > 0))
++        return 0;
++    return velocity;
++}
++
++// The velocity a flick released at TIMESTAMP starts with on this axis.
++qreal orchardChainedVelocity(const void *axis, qreal velocity, qint64 timestamp)
++{
++    auto &state = orchardState(axis);
++    qreal result = velocity;
++    if (velocity != 0 && state.lastVelocity != 0 && (velocity > 0) == (state.lastVelocity > 0)
++            && timestamp - state.lastRelease < orchardChainWindow) {
++        result = velocity + state.lastVelocity + velocity * state.chain;
++        ++state.chain;
++    } else {
++        state.chain = 0;
++    }
++    state.lastVelocity = result;
++    state.lastRelease = timestamp;
++    return result;
++}
++} // namespace
++
+ static qreal EaseOvershoot(qreal t) {
+     return qAtan(t);
+ }
+@@ -203,6 +373,8 @@ private:
+ QQuickFlickablePrivate::AxisData::~AxisData()
+ {
+     delete transitionToBounds;
++    if (auto *states = orchardStates())
++        states->remove(this);
+ }
+ 
+ class QQuickFlickableContentItem : public QQuickItem
+@@ -251,7 +423,7 @@ QQuickFlickablePrivate::QQuickFlickablePrivate()
+     , lastPressTime(0)
+     , deceleration(QGuiApplicationPrivate::platformTheme()->themeHint(QPlatformTheme::FlickDeceleration).toReal())
+     , wheelDeceleration(15000)
+-    , maxVelocity(QGuiApplicationPrivate::platformTheme()->themeHint(QPlatformTheme::FlickMaximumVelocity).toReal())
++    , maxVelocity(1000000) // Orchard: no flick speed limit unless the item sets one
+     , delayedPressEvent(nullptr), pressDelay(0), fixupDuration(400)
+     , flickBoost(1.0), initialWheelFlickDistance(qApp->styleHints()->wheelScrollLines() * 24)
+     , fixupMode(Normal), vTime(0), visibleArea(nullptr)
+@@ -400,6 +572,19 @@ bool QQuickFlickablePrivate::flick(AxisData &data, qreal minExtent, qreal maxExt
+                 v = maxVelocity;
+         }
+ 
++        if (eventType != QEvent::Wheel) {
++            resetTimeline(data);
++            orchardGlide(timeline, data.move, data.move.value(), v, minExtent, maxExtent,
++                         boundsBehavior & QQuickFlickable::OvershootBounds);
++            orchardState(&data).glide = true;
++            timeline.callback(QQuickTimeLineCallback(&data.move, fixupCallback, this));
++            if (&data == &hData)
++                return !hData.flicking && q->xflick();
++            else if (&data == &vData)
++                return !vData.flicking && q->yflick();
++            return false;
++        }
++
+         qreal accel = eventType == QEvent::Wheel ? wheelDeceleration : deceleration;
+         qCDebug(lcFlickable) << "choosing deceleration" << accel << "for" << eventType;
+         // adjust accel so that we hit a full pixel
+@@ -484,9 +669,7 @@ void QQuickFlickablePrivate::adjustContentPos(AxisData &data, qreal toPos)
+                 q->movementStarting();
+                 data.fixingUp = true;
+             } else {
+-                qreal dist = toPos - data.move;
+-                timeline.move(data.move, toPos - dist/2, QEasingCurve(QEasingCurve::InQuad), fixupDuration/4);
+-                timeline.move(data.move, toPos, QEasingCurve(QEasingCurve::OutExpo), 3*fixupDuration/4);
++                orchardSpring(timeline, data.move, data.move.value(), 0, toPos);
+                 data.fixingUp = true;
+             }
+         }
+@@ -495,6 +678,7 @@ void QQuickFlickablePrivate::adjustContentPos(AxisData &data, qreal toPos)
+ 
+ void QQuickFlickablePrivate::resetTimeline(AxisData &data)
+ {
++    orchardState(&data).glide = false;
+     timeline.reset(data.move);
+     if (data.transitionToBounds)
+         data.transitionToBounds->stopTransition();
+@@ -502,6 +686,8 @@ void QQuickFlickablePrivate::resetTimeline(AxisData &data)
+ 
+ void QQuickFlickablePrivate::clearTimeline()
+ {
++    orchardState(&hData).glide = false;
++    orchardState(&vData).glide = false;
+     timeline.clear();
+     if (hData.transitionToBounds)
+         hData.transitionToBounds->stopTransition();
+@@ -1150,6 +1336,11 @@ void QQuickFlickablePrivate::handlePressEvent(QPointerEvent *event)
+ {
+     Q_Q(QQuickFlickable);
+     timer.start();
++    if (!event->points().isEmpty()) {
++        const auto pressed = event->points().first().position();
++        orchardTrack(&vData, event->timestamp(), pressed.y(), true);
++        orchardTrack(&hData, event->timestamp(), pressed.x(), true);
++    }
+     if (interactive && timeline.isActive()
+         && ((qAbs(hData.smoothVelocity.value()) > RetainGrabVelocity && !hData.fixingUp && !hData.inOvershoot)
+             || (qAbs(vData.smoothVelocity.value()) > RetainGrabVelocity && !vData.fixingUp && !vData.inOvershoot))) {
+@@ -1307,7 +1498,7 @@ void QQuickFlickablePrivate::drag(qint64 currentTimestamp, QEvent::Type eventTyp
+                         overshoot = QML_FLICK_OVERSHOOT * effectiveDevicePixelRatio() * EaseOvershoot(overshoot / QML_FLICK_OVERSHOOT / effectiveDevicePixelRatio());
+                         newY = minY + overshoot;
+                     } else {
+-                        newY = minY + (newY - minY) / 2;
++                        newY = minY + orchardBand(newY - minY, q->height());
+                     }
+                 } else if (newY < maxY && maxY - minY <= 0) {
+                     // Overshoot beyond the bottom.  But don't wait for momentum phase to end before returning to bounds.
+@@ -1323,7 +1514,7 @@ void QQuickFlickablePrivate::drag(qint64 currentTimestamp, QEvent::Type eventTyp
+                         overshoot = QML_FLICK_OVERSHOOT * effectiveDevicePixelRatio() * EaseOvershoot(overshoot / QML_FLICK_OVERSHOOT / effectiveDevicePixelRatio());
+                         newY = maxY - overshoot;
+                     } else {
+-                        newY = maxY + (newY - maxY) / 2;
++                        newY = maxY - orchardBand(maxY - newY, q->height());
+                     }
+                 }
+             }
+@@ -1380,7 +1571,7 @@ void QQuickFlickablePrivate::drag(qint64 currentTimestamp, QEvent::Type eventTyp
+                         overshoot = QML_FLICK_OVERSHOOT * effectiveDevicePixelRatio() * EaseOvershoot(overshoot / QML_FLICK_OVERSHOOT / effectiveDevicePixelRatio());
+                         newX = minX + overshoot;
+                     } else {
+-                        newX = minX + (newX - minX) / 2;
++                        newX = minX + orchardBand(newX - minX, q->width());
+                     }
+                 } else if (newX < maxX && maxX - minX <= 0) {
+                     // Overshoot beyond the right.  But don't wait for momentum phase to end before returning to bounds.
+@@ -1396,7 +1587,7 @@ void QQuickFlickablePrivate::drag(qint64 currentTimestamp, QEvent::Type eventTyp
+                         overshoot = QML_FLICK_OVERSHOOT * effectiveDevicePixelRatio() * EaseOvershoot(overshoot / QML_FLICK_OVERSHOOT / effectiveDevicePixelRatio());
+                         newX = maxX - overshoot;
+                     } else {
+-                        newX = maxX + (newX - maxX) / 2;
++                        newX = maxX - orchardBand(maxX - newX, q->width());
+                     }
+                 }
+             }
+@@ -1462,6 +1653,8 @@ void QQuickFlickablePrivate::handleMoveEvent(QPointerEvent *event)
+     qint64 currentTimestamp = computeCurrentTime(event);
+     const auto &firstPoint = event->points().first();
+     const auto &pos = firstPoint.position();
++    orchardTrack(&vData, event->timestamp(), pos.y());
++    orchardTrack(&hData, event->timestamp(), pos.x());
+     const QVector2D deltas = QVector2D(pos - q->mapFromGlobal(firstPoint.globalPressPosition()));
+     const QVector2D velocity = firstPointLocalVelocity(event);
+     bool overThreshold = false;
+@@ -1545,7 +1738,13 @@ void QQuickFlickablePrivate::handleReleaseEvent(QPointerEvent *event)
+         canBoost = true;
+     }
+ 
+-    flickBoost = canBoost ? qBound(1.0, flickBoost+0.25, QML_FLICK_MULTIFLICK_MAXBOOST) : 1.0;
++    // Orchard: flicks in a row build speed (orchardChainedVelocity), not Qt's boost.
++    Q_UNUSED(canBoost);
++    flickBoost = 1.0;
++    vVelocity = orchardChainedVelocity(&vData, orchardReleaseVelocity(&vData, vVelocity, event->timestamp(), pos.y()),
++                                       event->timestamp());
++    hVelocity = orchardChainedVelocity(&hData, orchardReleaseVelocity(&hData, hVelocity, event->timestamp(), pos.x()),
++                                       event->timestamp());
+     const int flickThreshold = QGuiApplicationPrivate::platformTheme()->themeHint(QPlatformTheme::FlickStartDistance).toInt();
+ 
+     bool anyPointGrabbed = event->points().constEnd() !=
+@@ -2186,7 +2385,7 @@ void QQuickFlickablePrivate::viewportAxisMoved(AxisData &data, qreal minExtent,
+         }
+     }
+ 
+-    if (!data.inOvershoot && !data.fixingUp && data.flicking
++    if (!data.inOvershoot && !data.fixingUp && data.flicking && !orchardState(&data).glide
+             && (data.move.value() > minExtent || data.move.value() < maxExtent)
+             && qAbs(data.smoothVelocity.value()) > 10) {
+         // Increase deceleration if we've passed a bound

@@ -42,7 +42,11 @@ wpewebkit's https://wpewebkit.org/releases/) follows the newest stable release
 listed there instead: its archive must match the published checksum and carry
 a good signature by a key of source.json "signers" (kept in packages/NAME/keys/),
 and the recipe's patches must apply; otherwise `bump` reports it as failed and
-moves nothing. orchard's kernel packages (linux-orchard-PLATFORM) repack an orchard
+moves nothing. A package whose source.json names an Arch package ("arch",
+qt6-declarative's qt6-base) follows that package's version in Arch Linux ARM's
+extra repository: Qt's private API ties QtQuick to qt6-base's exact version.
+Its archive must match the SHA-256 Qt publishes beside it, and the patches must
+apply. orchard's kernel packages (linux-orchard-PLATFORM) repack an orchard
 release's platform layer; `orchard-release` is their bump, and `bump` runs it
 for orchard's newest release. The dev kernel packages (linux-orchard-dev-PLATFORM,
 source.json "dev") repack the layer of orchard's newest dev build, a pre-release
@@ -88,11 +92,11 @@ BASES = {'arch': {'recipe': 'arch/PKGBUILD', 'arches': ('aarch64', 'armv7h')},
 ARCHES = BASES['arch']['arches']
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY', 'OrchardLinux/packages')
 # Packages whose compile is long enough for a compiler cache to pay.
-CCACHE = {'mesa', 'wpewebkit'}
+CCACHE = {'mesa', 'qt6-declarative', 'wpewebkit'}
 # Packages whose armv7h build compiles with the runner's own 64-bit clang and lld
 # (ci/build-package NATIVE_CLANG): on runners without 32-bit ARM, a 32-bit compiler
 # runs under emulation, and WebKit then takes longer than GitHub's six hours.
-NATIVE_CLANG = {'wpewebkit'}
+NATIVE_CLANG = {'qt6-declarative', 'wpewebkit'}
 # Packages whose local builds (ci/build-package outside CI) keep their builder image, build
 # directory and compiler cache, so that a second build compiles only what changed. Their recipe
 # configures an existing build directory again only when its options change.
@@ -101,7 +105,9 @@ KEEP_BUILD = {'mesa'}
 # (aarch64) on the 4-core runners (2026-12-10); a stuck one fails at 150, not at
 # GitHub's 360.
 TIMEOUT = 90
-TIMEOUTS = {'wpewebkit': 150}
+# QtQuick's armv7h build got through 2391 of 4068 steps in 150 min (2026-12-11),
+# most of it compiling QML caches: it gets nearly all of GitHub's 360.
+TIMEOUTS = {'qt6-declarative': 330, 'wpewebkit': 150}
 ORCHARD = 'OrchardLinux/orchard'
 # The published pacman repositories: every package is [orchard]'s, the -dev twins [orchard-edge]'s.
 EDGE = 'orchard-edge'
@@ -212,7 +218,7 @@ def check(_args=None):
                 fail(f'{name}: pkgver {built["pkgver"]} is not the pinned release\'s {release_pkgver(source["tag"])}')
             elif 'tag' not in source and 'revision' in source and built['pkgver'] != tracked_pkgver(source):
                 fail(f'{name}: pkgver {built["pkgver"]} is not the pinned commit\'s {tracked_pkgver(source)}')
-            if 'index' in source and built['pkgver'] != source['version']:
+            if ('index' in source or 'arch' in source) and built['pkgver'] != source['version']:
                 fail(f'{name}: pkgver {built["pkgver"]} is not the pinned release\'s {source["version"]}')
             if 'orchard' in source and built['pkgver'] != source['orchard']:
                 fail(f'{name}: the {base} recipe is not orchard {source["orchard"]}')
@@ -713,6 +719,57 @@ def release_index_follow(name, version=None):
     return True
 
 
+def arch_version(name, source):
+    """The upstream version (no pkgrel) of source.json "arch" in Arch Linux ARM's extra repository,
+    from the first of source.json "mirrors" that answers."""
+    problems = []
+    for mirror in source['mirrors']:
+        try:
+            found = entries(fetch(mirror))
+        except (URLError, TimeoutError, OSError, tarfile.TarError) as error:
+            problems.append(f'{mirror}: {error}')
+            continue
+        if source['arch'] not in found:
+            raise FollowError(f'{mirror} has no {source["arch"]}')
+        version = found[source['arch']][0]
+        return version.split(':', 1)[-1].rsplit('-', 1)[0]
+    raise URLError('no mirror answered: ' + '; '.join(problems))
+
+
+def arch_follow(name, version=None):
+    """Move a package that follows an Arch package's version (qt6-declarative: qt6-base) to that
+    version in Arch Linux ARM, or VERSION. Qt's archive must match the SHA-256 published beside it
+    and the recipe's patches must apply; otherwise FollowError, and nothing moves."""
+    source = pin(name)
+    new = version or arch_version(name, source)
+    current = recipe(name)['pkgver']
+    if vercmp(new, current) <= 0:
+        print(f'{name}: Arch Linux ARM has {source["arch"]} {new}; the pinned {current} stays')
+        return False
+    url = source['download'].format(version=new, series=new.rsplit('.', 1)[0])
+    published = re.match(r'\s*([0-9a-f]{64})\b', fetch(url + '.sha256', binary=False))
+    if not published:
+        raise FollowError(f'{url}.sha256 names no SHA-256')
+    archive = fetch(url)
+    digest = hashlib.sha256(archive).hexdigest()
+    if digest != published.group(1):
+        raise FollowError(f'{url} has SHA-256 {digest}; its .sha256 says {published.group(1)}')
+    patches_apply(name, archive, source['top'].format(version=new))
+    path = PACKAGES / name / BASES['arch']['recipe']
+    text = path.read_text()
+    if text.count(source['sha256']) != 1:
+        fail(f'{name}: the recipe does not name the old archive checksum once')
+    text = text.replace(source['sha256'], digest)
+    for pattern, value in ((r'^pkgver=.*$', 'pkgver=' + new), (r'^pkgrel=.*$', 'pkgrel=1')):
+        text, count = re.subn(pattern, value, text, flags=re.M)
+        if count != 1:
+            fail(f'{name}: the recipe has no single line for {pattern}')
+    path.write_text(text)
+    (PACKAGES / name / 'source.json').write_text(json.dumps(dict(source, version=new, url=url, sha256=digest), indent=2) + '\n')
+    print(f'{name}: {current} -> {new}, as {source["arch"]} in Arch Linux ARM (SHA-256 as published, patches apply)')
+    return True
+
+
 def bump(args):
     if args.tag and not args.repository and not args.package:
         fail('--tag needs --repository or --package')
@@ -732,6 +789,19 @@ def bump(args):
         except (URLError, TimeoutError) as error:
             # The release directory did not answer: not ours to fix; the next run asks again.
             print(f'::warning::{name}: {source["index"]} did not answer ({error}); the next run asks again')
+    # Packages that follow an Arch package's version (qt6-declarative: qt6-base).
+    for name in names():
+        source = pin(name)
+        if 'arch' not in source or (args.package and name != args.package) or args.repository:
+            continue
+        try:
+            if arch_follow(name, args.tag):
+                moved.append(name)
+        except FollowError as error:
+            print(f'::error title={name} cannot follow {source["arch"]}::{name}: {error}'.replace('\n', '%0A'))
+            failed.append(name)
+        except (URLError, TimeoutError) as error:
+            print(f'::warning::{name}: Arch Linux ARM did not answer ({error}); the next run asks again')
     for name in names():
         source = pin(name)
         # "track" names the branch a pin was first taken from; pins move to releases only.

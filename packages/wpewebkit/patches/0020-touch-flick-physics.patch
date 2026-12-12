@@ -1,0 +1,312 @@
+diff --git a/Source/WebCore/platform/ScrollAnimationKinetic.cpp b/Source/WebCore/platform/ScrollAnimationKinetic.cpp
+index dd2f058..26a8793 100644
+--- a/Source/WebCore/platform/ScrollAnimationKinetic.cpp
++++ b/Source/WebCore/platform/ScrollAnimationKinetic.cpp
+@@ -65,11 +65,19 @@
+  *   f2(x) = t exp(-mx / 2)
+  */
+ 
+-static constexpr double decelFriction = 4;
+-static constexpr double velocityAccumulationFloor = 0.33;
+-static constexpr double velocityAccumulationCeil = 1.0;
+-static constexpr double velocityAccumulationMax = 6.0;
++// Orchard: touch scrolling as on a tablet. For a moment after the finger
++// lets go the glide keeps nearly all its speed, so a flick that follows
++// builds on it; then it brakes, the harder the faster it goes, so it never
++// coasts for long. There is no speed limit.
++static constexpr Seconds cruiseDuration { 400_ms };
++static constexpr double cruiseTimeConstant = 1.5;
++static constexpr double brakeTimeConstant = 0.35;
++static constexpr double brakeReferenceVelocity = 8000;
++static constexpr double stopVelocity = 15;
++static constexpr Seconds maximumStep { 50_ms };
+ static constexpr Seconds scrollCaptureThreshold { 150_ms };
++static constexpr Seconds stillWindow { 80_ms };
++static constexpr double stillDistance = 6;
+ 
+ namespace WebCore {
+ 
+@@ -78,8 +86,6 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(ScrollAnimationKinetic);
+ ScrollAnimationKinetic::PerAxisData::PerAxisData(double lower, double upper, double initialOffset, double initialVelocity)
+     : m_lower(lower)
+     , m_upper(upper)
+-    , m_coef1(initialVelocity / decelFriction + initialOffset)
+-    , m_coef2(-initialVelocity / decelFriction)
+     , m_offset(clampTo(initialOffset, lower, upper))
+     , m_velocity(initialOffset < lower || initialOffset > upper ? 0 : initialVelocity)
+ {
+@@ -87,23 +93,27 @@ ScrollAnimationKinetic::PerAxisData::PerAxisData(double lower, double upper, dou
+ 
+ bool ScrollAnimationKinetic::PerAxisData::animateScroll(Seconds elapsedTime)
+ {
+-    auto lastOffset = m_offset;
+-    auto lastTime = m_elapsedTime;
++    auto step = std::min(elapsedTime - m_elapsedTime, maximumStep);
+     m_elapsedTime = elapsedTime;
++    if (step <= 0_s)
++        return m_velocity;
+ 
+-    double exponentialPart = exp(-decelFriction * m_elapsedTime.value());
+-    m_offset = m_coef1 + m_coef2 * exponentialPart;
+-    m_velocity = -decelFriction * m_coef2 * exponentialPart;
++    double dt = step.value();
++    m_offset += m_velocity * dt;
++    double timeConstant = elapsedTime < cruiseDuration
++        ? cruiseTimeConstant
++        : brakeTimeConstant * std::min(1.0, std::sqrt(brakeReferenceVelocity / std::max(1.0, std::abs(m_velocity))));
++    m_velocity *= std::exp(-dt / timeConstant);
+ 
+-    if (m_offset < m_lower) {
+-        m_velocity = m_lower - m_offset;
++    if (m_offset <= m_lower) {
+         m_offset = m_lower;
+-    } else if (m_offset > m_upper) {
+-        m_velocity = m_upper - m_offset;
++        m_velocity = 0;
++    } else if (m_offset >= m_upper) {
+         m_offset = m_upper;
++        m_velocity = 0;
+     }
+ 
+-    if (std::abs(m_velocity) < 1 || (lastTime > 0_s && std::abs(m_offset - lastOffset) < 1)) {
++    if (std::abs(m_velocity) < stopVelocity) {
+         m_offset = round(m_offset);
+         m_velocity = 0;
+     }
+@@ -137,23 +147,32 @@ FloatSize ScrollAnimationKinetic::computeVelocity()
+     if (m_scrollHistory.isEmpty())
+         return { };
+ 
+-    auto first = m_scrollHistory[0].timestamp();
++    // Orchard: only the finger's last moves count. A finger that stopped
++    // before it let go (less than stillDistance in the last stillWindow, on
++    // an axis) flicks nothing on that axis.
+     auto last = m_scrollHistory.rbegin()->timestamp();
+-
+-    if (last == first)
+-        return { };
+-
++    auto first = last;
+     FloatPoint accumDelta;
+-    for (const auto& scrollEvent : m_scrollHistory)
++    for (const auto& scrollEvent : m_scrollHistory) {
++        if (last - scrollEvent.timestamp() > stillWindow)
++            continue;
++        first = std::min(first, scrollEvent.timestamp());
+         accumDelta += FloatPoint(scrollEvent.deltaX(), scrollEvent.deltaY());
++    }
+ 
+     // FIXME: It's odd that computeVelocity() has the side effect of clearing history.
+     m_scrollHistory.clear();
+ 
+-    return FloatSize(accumDelta.x() * -1 / (last - first).value(), accumDelta.y() * -1 / (last - first).value());
++    if (last == first)
++        return { };
++
++    auto axisVelocity = [&](float delta) -> float {
++        return std::abs(delta) < stillDistance ? 0 : delta * -1 / (last - first).value();
++    };
++    return FloatSize(axisVelocity(accumDelta.x()), axisVelocity(accumDelta.y()));
+ }
+ 
+-bool ScrollAnimationKinetic::startAnimatedScrollWithInitialVelocity(const FloatPoint& initialOffset, const FloatSize& velocity, const FloatSize& previousVelocity, bool mayHScroll, bool mayVScroll)
++bool ScrollAnimationKinetic::startAnimatedScrollWithInitialVelocity(const FloatPoint& initialOffset, const FloatSize& velocity, bool mayHScroll, bool mayVScroll)
+ {
+     m_initialOffset = initialOffset;
+     m_initialVelocity = velocity;
+@@ -168,29 +187,17 @@ bool ScrollAnimationKinetic::startAnimatedScrollWithInitialVelocity(const FloatP
+ 
+     auto extents = m_client.scrollExtentsForAnimation(*this);
+ 
+-    auto accumulateVelocity = [&](double velocity, double previousVelocity) -> double {
+-        if ((std::signbit(previousVelocity) == std::signbit(velocity))
+-            && (std::abs(velocity) >= std::abs(previousVelocity * velocityAccumulationFloor))) {
+-            double minVelocity = previousVelocity * velocityAccumulationFloor;
+-            double maxVelocity = previousVelocity * velocityAccumulationCeil;
+-            double accumulationMultiplier = (velocity - minVelocity) / (maxVelocity - minVelocity);
+-            velocity += previousVelocity * std::min(accumulationMultiplier, velocityAccumulationMax);
+-        }
+-
+-        return velocity;
+-    };
+-
+     if (mayHScroll) {
+         m_horizontalData = PerAxisData(extents.minimumScrollOffset().x(),
+             extents.maximumScrollOffset().x(),
+-            initialOffset.x(), accumulateVelocity(velocity.width(), previousVelocity.width()));
++            initialOffset.x(), velocity.width());
+     } else
+         m_horizontalData = std::nullopt;
+ 
+     if (mayVScroll) {
+         m_verticalData = PerAxisData(extents.minimumScrollOffset().y(),
+             extents.maximumScrollOffset().y(),
+-            initialOffset.y(), accumulateVelocity(velocity.height(), previousVelocity.height()));
++            initialOffset.y(), velocity.height());
+     } else
+         m_verticalData = std::nullopt;
+ 
+@@ -234,23 +241,4 @@ String ScrollAnimationKinetic::debugDescription() const
+     return textStream.release();
+ }
+ 
+-FloatSize ScrollAnimationKinetic::accumulateVelocityFromPreviousGesture(const MonotonicTime lastStartTime, const FloatPoint& lastInitialOffset, const FloatSize& lastInitialVelocity)
+-{
+-    auto elapsedTime = MonotonicTime::now() - lastStartTime;
+-    auto extents = m_client.scrollExtentsForAnimation(*this);
+-
+-    auto horizontalData = PerAxisData(extents.minimumScrollOffset().x(),
+-        extents.maximumScrollOffset().x(),
+-        lastInitialOffset.x(), lastInitialVelocity.width());
+-
+-    auto verticalData = PerAxisData(extents.minimumScrollOffset().y(),
+-        extents.maximumScrollOffset().y(),
+-        lastInitialOffset.y(), lastInitialVelocity.height());
+-
+-    horizontalData.animateScroll(elapsedTime);
+-    verticalData.animateScroll(elapsedTime);
+-
+-    return FloatSize(horizontalData.velocity(), verticalData.velocity());
+-}
+-
+ } // namespace WebCore
+diff --git a/Source/WebCore/platform/ScrollAnimationKinetic.h b/Source/WebCore/platform/ScrollAnimationKinetic.h
+index 07bf9c3..ad71ebe 100644
+--- a/Source/WebCore/platform/ScrollAnimationKinetic.h
++++ b/Source/WebCore/platform/ScrollAnimationKinetic.h
+@@ -51,9 +51,6 @@ private:
+         double m_lower { 0 };
+         double m_upper { 0 };
+ 
+-        double m_coef1 { 0 };
+-        double m_coef2 { 0 };
+-
+         Seconds m_elapsedTime;
+         double m_offset { 0 };
+         double m_velocity { 0 };
+@@ -63,7 +60,7 @@ public:
+     ScrollAnimationKinetic(ScrollAnimationClient&);
+     virtual ~ScrollAnimationKinetic();
+ 
+-    bool startAnimatedScrollWithInitialVelocity(const FloatPoint& initialOffset, const FloatSize& velocity, const FloatSize& previousVelocity, bool mayHScroll, bool mayVScroll);
++    bool startAnimatedScrollWithInitialVelocity(const FloatPoint& initialOffset, const FloatSize& velocity, bool mayHScroll, bool mayVScroll);
+     bool retargetActiveAnimation(const FloatPoint& newOffset) final;
+ 
+     void appendToScrollHistory(const PlatformWheelEvent&);
+@@ -75,8 +72,6 @@ public:
+     FloatSize initialVelocity() { return m_initialVelocity; }
+     FloatPoint initialOffset() { return m_initialOffset; }
+ 
+-    FloatSize accumulateVelocityFromPreviousGesture(const MonotonicTime, const FloatPoint&, const FloatSize&);
+-
+ private:
+     void serviceAnimation(MonotonicTime) final;
+     String debugDescription() const final;
+diff --git a/Source/WebCore/platform/ScrollingEffectsController.cpp b/Source/WebCore/platform/ScrollingEffectsController.cpp
+index 6a7f739..66b9b3e 100644
+--- a/Source/WebCore/platform/ScrollingEffectsController.cpp
++++ b/Source/WebCore/platform/ScrollingEffectsController.cpp
+@@ -35,6 +35,7 @@
+ #include "ScrollAnimationSmooth.h"
+ #include "ScrollExtents.h"
+ #include "ScrollableArea.h"
++#include <cmath>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/text/TextStream.h>
+ 
+@@ -308,6 +309,13 @@ bool ScrollingEffectsController::processWheelEventForKineticScrolling(const Plat
+         return false;
+     }
+ 
++    // Orchard: a finger coming down (may begin, no distance) only stopped the
++    // glide above; the flick's speed is measured from what follows.
++    if (event.phase() == PlatformWheelEventPhase::MayBegin) {
++        m_scrollHistory.clear();
++        return false;
++    }
++
+     m_scrollHistory.append(event);
+ 
+     if (!event.isEndOfNonMomentumScroll() && !event.isTransitioningToMomentumScroll())
+@@ -329,20 +337,36 @@ bool ScrollingEffectsController::processWheelEventForKineticScrolling(const Plat
+     while (!m_scrollHistory.isEmpty())
+         kineticAnimation->appendToScrollHistory(m_scrollHistory.takeFirst());
+ 
++    // Orchard: a flick within 0.7 s of the previous one, the same way, starts
++    // from that flick's speed plus its own, and each further flick in the row
++    // adds its own speed once more for every flick before it. Flicking on
++    // keeps building speed, without a limit.
+     FloatSize previousVelocity;
+-    if (!m_previousKineticAnimationInfo.initialVelocity.isZero()) {
+-        previousVelocity = kineticAnimation->accumulateVelocityFromPreviousGesture(m_previousKineticAnimationInfo.startTime,
+-            m_previousKineticAnimationInfo.initialOffset, m_previousKineticAnimationInfo.initialVelocity);
+-        m_previousKineticAnimationInfo.initialVelocity = FloatSize();
+-    }
++    if (!m_previousKineticAnimationInfo.initialVelocity.isZero() && MonotonicTime::now() - m_previousKineticAnimationInfo.startTime < 700_ms)
++        previousVelocity = m_previousKineticAnimationInfo.initialVelocity;
++    m_previousKineticAnimationInfo.initialVelocity = FloatSize();
++
++    auto chain = [](float velocity, float previous, unsigned& count) -> float {
++        if (!previous || !velocity || std::signbit(previous) != std::signbit(velocity)) {
++            count = 0;
++            return velocity;
++        }
++        float chained = velocity + previous + velocity * count;
++        count++;
++        return chained;
++    };
++    auto chained = [&](FloatSize velocity) {
++        return FloatSize(chain(velocity.width(), previousVelocity.width(), m_previousKineticAnimationInfo.horizontalChain),
++            chain(velocity.height(), previousVelocity.height(), m_previousKineticAnimationInfo.verticalChain));
++    };
+ 
+     if (event.isEndOfNonMomentumScroll()) {
+-        kineticAnimation->startAnimatedScrollWithInitialVelocity(m_client.scrollOffset(), kineticAnimation->computeVelocity(), previousVelocity, m_client.allowsHorizontalScrolling(), m_client.allowsVerticalScrolling());
++        kineticAnimation->startAnimatedScrollWithInitialVelocity(m_client.scrollOffset(), chained(kineticAnimation->computeVelocity()), m_client.allowsHorizontalScrolling(), m_client.allowsVerticalScrolling());
+         return true;
+     }
+     if (event.isTransitioningToMomentumScroll()) {
+         kineticAnimation->clearScrollHistory();
+-        kineticAnimation->startAnimatedScrollWithInitialVelocity(m_client.scrollOffset(), event.swipeVelocity(), previousVelocity, m_client.allowsHorizontalScrolling(), m_client.allowsVerticalScrolling());
++        kineticAnimation->startAnimatedScrollWithInitialVelocity(m_client.scrollOffset(), chained(event.swipeVelocity()), m_client.allowsHorizontalScrolling(), m_client.allowsVerticalScrolling());
+         return true;
+     }
+ 
+diff --git a/Source/WebCore/platform/ScrollingEffectsController.h b/Source/WebCore/platform/ScrollingEffectsController.h
+index e201a6e..641251c 100644
+--- a/Source/WebCore/platform/ScrollingEffectsController.h
++++ b/Source/WebCore/platform/ScrollingEffectsController.h
+@@ -286,6 +286,9 @@ private:
+         MonotonicTime startTime;
+         FloatPoint initialOffset;
+         FloatSize initialVelocity;
++        // Flicks in a row on each axis, each building on the one before.
++        unsigned horizontalChain { 0 };
++        unsigned verticalChain { 0 };
+     } m_previousKineticAnimationInfo;
+ #endif
+ 
+diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
+index 57b82e4..a188892 100644
+--- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
++++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
+@@ -498,8 +498,18 @@ void ViewPlatform::handleGesture(WPEEvent* event)
+     if (!wpe_gesture_controller_handle_event(gestureController, event))
+         return;
+ 
+-    if (wpe_event_get_event_type(event) == WPE_EVENT_TOUCH_DOWN)
++    if (wpe_event_get_event_type(event) == WPE_EVENT_TOUCH_DOWN) {
++        // Orchard: a finger coming down stops a glide, as on a tablet. A
++        // scroll that may begin, with no distance, stops the kinetic
++        // animation and lets the next flick build on its speed.
++        if (double x, y; wpe_event_get_position(event, &x, &y)) {
++            GRefPtr<WPEEvent> simulatedScrollEvent = adoptGRef(wpe_event_scroll_new(
++                m_wpeView.get(), WPE_INPUT_SOURCE_TOUCHSCREEN, wpe_event_get_time(event), static_cast<WPEModifiers>(0), 0, 0, TRUE, FALSE, x, y
++            ));
++            page().handleNativeWheelEvent(WebKit::NativeWebWheelEvent(simulatedScrollEvent.get(), WebWheelEvent::Phase::MayBegin));
++        }
+         return;
++    }
+ 
+     switch (wpe_gesture_controller_get_gesture(gestureController)) {
+     case WPE_GESTURE_NONE:
