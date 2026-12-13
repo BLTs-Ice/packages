@@ -9,10 +9,13 @@
 # and those before a change of resolution came out black, and FFmpeg crashed
 # or failed at the end of a decode.
 
+# Patch 2 passes HEVC substream lengths to the Request API and returns
+# decoding errors when a capture buffer contains no valid picture.
+
 pkgname=libva-v4l2-request
 _commit=cac6ece0e23ac1f944dd3af266680aff0c3184df
 pkgver=1.2.r2.cac6ece
-pkgrel=2
+pkgrel=3
 pkgdesc="VA-API driver for V4L2 stateless video decoders"
 url="https://xff.cz/git/libva-v4l2_request"
 license=('GPL-3.0-only')
@@ -21,13 +24,17 @@ options=('!lto' '!debug')
 depends=('glibc' 'libdrm' 'libva')
 makedepends=('linux-api-headers' 'meson' 'ninja')
 source=('libva-v4l2_request-1.2-2-gcac6ece.tar.gz'
-        '0001-destroy-context-keeps-pictures.patch')
+        '0001-destroy-context-keeps-pictures.patch'
+        '0002-hevc-entry-points-and-capture-errors.patch')
 sha256sums=('da289b5af9ef4a0090cbbb860f609c5d6cbde21a5fe9845f68f52089d01fdc08'
-            '471d151966ec6fe9c76258e276e73b9546eea92560504ee563dd35d400c79904')
+            '471d151966ec6fe9c76258e276e73b9546eea92560504ee563dd35d400c79904'
+            '453e88f8818392e168265d3f67ddb0e4c749c3cf3c766e29156afa8a29080a65')
 
 prepare() {
 	patch --batch --fuzz=0 -d "libva-v4l2_request-${_commit}" -p1 \
 		-i "${srcdir}/0001-destroy-context-keeps-pictures.patch"
+	patch --batch --fuzz=0 -d "libva-v4l2_request-${_commit}" -p1 \
+		-i "${srcdir}/0002-hevc-entry-points-and-capture-errors.patch"
 }
 
 build() {

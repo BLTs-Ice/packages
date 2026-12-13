@@ -1,0 +1,625 @@
+Pass HEVC entry points to stateless decoders and report bad frames
+
+An FFmpeg VA client sends the slice and the byte offset but can leave
+the optional subset array empty. Parse the remaining Main slice syntax
+to recover each substream length for decoders that request it. Keep
+capture errors until sync, including buffers reaped ahead of time.
+Synchronize image lookup with the final transfer of capture mappings
+on context destruction.
+
+diff --git a/src/codec_hevc.c b/src/codec_hevc.c
+index b57536a..1d8758d 100644
+--- a/src/codec_hevc.c
++++ b/src/codec_hevc.c
+@@ -41,6 +41,9 @@ static const uint8_t annexb_start_code[3] = { 0x00, 0x00, 0x01 };
+ #define HEVC_NAL_RSV_IRAP_VCL23	23
+ 
+ struct hevc_slice_info {
++	struct v4l2r_bits header;
++	uint32_t header_bytes;
++	uint32_t num_entries;
+ 	uint32_t nal_unit_type;
+ 	uint32_t temporal_id_plus1;
+ 	bool no_output_of_prior_pics;
+@@ -69,6 +72,9 @@ struct hevc_context {
+ 	unsigned int alloc_slice_params;
+ 	unsigned int num_slice_params;
+ 
++	uint32_t *entries;
++	unsigned int num_entries, alloc_entries, max_entries;
++
+ 	VASliceParameterBufferHEVC *va_slices;
+ 	unsigned int nb_va_slices;
+ 	unsigned int alloc_va_slices;
+@@ -128,6 +134,8 @@ static void hevc_parse_slice_header(struct hevc_context *codec,
+ 		unsigned int ctb_log2 =
+ 			pic->log2_min_luma_coding_block_size_minus3 + 3 +
+ 			pic->log2_diff_max_min_luma_coding_block_size;
++		if (ctb_log2 < 4 || ctb_log2 > 6)
++			return;
+ 		unsigned int ctb = 1u << ctb_log2;
+ 		unsigned int pic_size_in_ctbs =
+ 			((pic->pic_width_in_luma_samples + ctb - 1) >> ctb_log2) *
+@@ -141,6 +149,7 @@ static void hevc_parse_slice_header(struct hevc_context *codec,
+ 
+ 	if (dependent_slice) {
+ 		/* RPS syntax only lives in independent slice segments. */
++		info->header = b;
+ 		info->valid = !b.error;
+ 		return;
+ 	}
+@@ -155,6 +164,7 @@ static void hevc_parse_slice_header(struct hevc_context *codec,
+ 		v4l2r_bits_read(&b, 2);
+ 
+ 	if (idr) {
++		info->header = b;
+ 		info->valid = !b.error;
+ 		return;
+ 	}
+@@ -240,10 +250,176 @@ static void hevc_parse_slice_header(struct hevc_context *codec,
+ 		}
+ 	}
+ 	info->long_term_ref_pic_set_size = b.pos - mark;
+-
++	if (pic->slice_parsing_fields.bits.sps_temporal_mvp_enabled_flag)
++		v4l2r_bits_bit(&b);
++	info->header = b;
+ 	info->valid = !b.error;
+ }
+ 
++/* Main and Main 10 slice headers, H.265 7.3.6. Keep the header offset
++ * in RBSP bytes. Check substream lengths against the original buffer,
++ * which also contains the emulation prevention bytes.
++ * In particular, FFmpeg leaves the optional VA subset array empty. */
++static bool hevc_skip_weights(struct v4l2r_bits *b, bool chroma,
++			      const unsigned int refs[2], unsigned int lists)
++{
++	v4l2r_bits_ue(b); /* luma_log2_weight_denom */
++	if (chroma)
++		v4l2r_bits_se(b);
++
++	for (unsigned int list = 0; list < lists; list++) {
++		unsigned int values = 0;
++
++		for (unsigned int i = 0; i < refs[list]; i++)
++			if (v4l2r_bits_bit(b))
++				values += 2;
++		if (chroma)
++			for (unsigned int i = 0; i < refs[list]; i++)
++				if (v4l2r_bits_bit(b))
++					values += 4;
++		for (unsigned int i = 0; i < values; i++)
++			v4l2r_bits_se(b);
++	}
++	return !b->error;
++}
++
++static bool hevc_skip_slice_fields(struct hevc_context *codec,
++				   const VASliceParameterBufferHEVC *slice,
++				   struct v4l2r_bits *b)
++{
++	const VAPictureParameterBufferHEVC *p = &codec->va_pic;
++	const struct v4l2_ctrl_hevc_decode_params *dec = &codec->decode_params;
++	unsigned int slice_type = slice->LongSliceFlags.fields.slice_type;
++	bool chroma = p->pic_fields.bits.chroma_format_idc &&
++		      !p->pic_fields.bits.separate_colour_plane_flag;
++	bool sao_luma = false, sao_chroma = false;
++	bool disabled = p->slice_parsing_fields.bits.pps_disable_deblocking_filter_flag;
++
++	if (slice->LongSliceFlags.fields.dependent_slice_segment_flag)
++		return true;
++	if (slice_type > V4L2_HEVC_SLICE_TYPE_I)
++		return false;
++	if (p->slice_parsing_fields.bits.sample_adaptive_offset_enabled_flag) {
++		sao_luma = v4l2r_bits_bit(b);
++		if (chroma)
++			sao_chroma = v4l2r_bits_bit(b);
++	}
++	if (slice_type != V4L2_HEVC_SLICE_TYPE_I) {
++		bool bi = slice_type == V4L2_HEVC_SLICE_TYPE_B;
++		unsigned int lists = bi ? 2 : 1;
++		unsigned int refs[2] = {
++			p->num_ref_idx_l0_default_active_minus1 + 1u,
++			p->num_ref_idx_l1_default_active_minus1 + 1u,
++		};
++		unsigned int curr = dec->num_poc_st_curr_before +
++			dec->num_poc_st_curr_after + dec->num_poc_lt_curr;
++
++		if (v4l2r_bits_bit(b)) { /* num_ref_idx_active_override_flag */
++			for (unsigned int i = 0; i < lists; i++) {
++				uint32_t n = v4l2r_bits_ue(b);
++
++				if (n >= 15)
++					return false;
++				refs[i] = n + 1;
++			}
++		}
++		if (refs[0] > 15 || (bi && refs[1] > 15))
++			return false;
++		if (p->slice_parsing_fields.bits.lists_modification_present_flag && curr > 1)
++			for (unsigned int i = 0; i < lists; i++)
++				if (v4l2r_bits_bit(b))
++					v4l2r_bits_skip(b, refs[i] * ceil_log2(curr));
++		if (bi)
++			v4l2r_bits_bit(b); /* mvd_l1_zero_flag */
++		if (p->slice_parsing_fields.bits.cabac_init_present_flag)
++			v4l2r_bits_bit(b);
++		if (slice->LongSliceFlags.fields.slice_temporal_mvp_enabled_flag) {
++			bool from_l0 = !bi || v4l2r_bits_bit(b);
++
++			if (refs[from_l0 ? 0 : 1] > 1)
++				v4l2r_bits_ue(b);
++		}
++		if (bi ? p->pic_fields.bits.weighted_bipred_flag :
++			 p->pic_fields.bits.weighted_pred_flag)
++			if (!hevc_skip_weights(b, chroma, refs, lists))
++				return false;
++		v4l2r_bits_ue(b); /* five_minus_max_num_merge_cand */
++	}
++	v4l2r_bits_se(b); /* slice_qp_delta */
++	if (p->slice_parsing_fields.bits.pps_slice_chroma_qp_offsets_present_flag) {
++		v4l2r_bits_se(b);
++		v4l2r_bits_se(b);
++	}
++	if (p->slice_parsing_fields.bits.deblocking_filter_override_enabled_flag &&
++	    v4l2r_bits_bit(b)) {
++		disabled = v4l2r_bits_bit(b);
++		if (!disabled) {
++			v4l2r_bits_se(b);
++			v4l2r_bits_se(b);
++		}
++	}
++	if (p->pic_fields.bits.pps_loop_filter_across_slices_enabled_flag &&
++	    (sao_luma || sao_chroma || !disabled))
++		v4l2r_bits_bit(b);
++	return !b->error;
++}
++
++static VAStatus hevc_entry_points(struct hevc_context *codec,
++				  const VASliceParameterBufferHEVC *slice,
++				  struct hevc_slice_info *info)
++{
++	const VAPictureParameterBufferHEVC *p = &codec->va_pic;
++	struct v4l2r_bits b = info->header;
++	unsigned int base = codec->num_entries;
++	uint32_t n, width;
++	uint64_t used = 0;
++
++	if (!info->valid || !hevc_skip_slice_fields(codec, slice, &b))
++		return VA_STATUS_ERROR_INVALID_BUFFER;
++	n = v4l2r_bits_ue(&b);
++	if (b.error || base > codec->max_entries || n > codec->max_entries - base ||
++	    (slice->num_entry_point_offsets && n != slice->num_entry_point_offsets))
++		return VA_STATUS_ERROR_INVALID_BUFFER;
++	if (n) {
++		width = v4l2r_bits_ue(&b);
++		if (b.error || width >= 32 ||
++		    (uint64_t)n * (width + 1) > (uint64_t)b.size * 8 - b.pos)
++			return VA_STATUS_ERROR_INVALID_BUFFER;
++		if (v4l2r_array_reserve((void **)&codec->entries, &codec->alloc_entries,
++					base + n, sizeof(*codec->entries)) < 0)
++			return VA_STATUS_ERROR_ALLOCATION_FAILED;
++		for (unsigned int i = 0; i < n; i++) {
++			uint32_t len = v4l2r_bits_read(&b, width + 1) + 1u;
++
++			used += len;
++			if (b.error || !len || used >= b.size)
++				return VA_STATUS_ERROR_INVALID_BUFFER;
++			codec->entries[base + i] = len;
++		}
++	}
++	if (p->slice_parsing_fields.bits.slice_segment_header_extension_present_flag) {
++		uint32_t bytes = v4l2r_bits_ue(&b);
++
++		if (b.error || bytes > 256 || bytes > b.size)
++			return VA_STATUS_ERROR_INVALID_BUFFER;
++		v4l2r_bits_skip(&b, 8 * bytes);
++	}
++	if (!v4l2r_bits_bit(&b)) /* alignment_bit_equal_to_one */
++		return VA_STATUS_ERROR_INVALID_BUFFER;
++	while (b.left)
++		if (v4l2r_bits_bit(&b))
++			return VA_STATUS_ERROR_INVALID_BUFFER;
++	if (b.error || used + b.byte >= b.size ||
++	    (b.pos / 8 != slice->slice_data_byte_offset &&
++	     b.byte != slice->slice_data_byte_offset))
++		return VA_STATUS_ERROR_INVALID_BUFFER;
++
++	info->header_bytes = b.pos / 8;
++	info->num_entries = n;
++	codec->num_entries += n;
++	return VA_STATUS_SUCCESS;
++}
++
+ /* --- control fill --- */
+ 
+ static void hevc_fill_sps_pps(struct v4l2r_context *ctx,
+@@ -535,14 +711,15 @@ static void hevc_fill_slice_params(struct v4l2r_context *ctx,
+ 	struct hevc_context *codec = ctx->codec_priv;
+ 	const VAPictureParameterBufferHEVC *pic = &codec->va_pic;
+ 
+-	uint32_t payload_bytes =
+-		slice->slice_data_byte_offset <= slice->slice_data_size ?
+-		slice->slice_data_size - slice->slice_data_byte_offset : 0;
++	uint32_t header = info->header_bytes ? info->header_bytes :
++			  slice->slice_data_byte_offset;
++	uint32_t payload_bytes = header <= slice->slice_data_size ?
++				 slice->slice_data_size - header : 0;
+ 
+ 	*params = (struct v4l2_ctrl_hevc_slice_params) {
+ 		.bit_size = payload_bytes * 8,
+-		.data_byte_offset = data_byte_offset + slice->slice_data_byte_offset,
+-		.num_entry_point_offsets = 0,
++		.data_byte_offset = data_byte_offset + header,
++		.num_entry_point_offsets = info->num_entries,
+ 
+ 		.nal_unit_type = info->nal_unit_type,
+ 		.nuh_temporal_id_plus1 = info->temporal_id_plus1,
+@@ -611,7 +788,7 @@ static void hevc_fill_slice_params(struct v4l2r_context *ctx,
+ static VAStatus hevc_submit(struct v4l2r_context *ctx, bool last_slice)
+ {
+ 	struct hevc_context *codec = ctx->codec_priv;
+-	struct v4l2_ext_control controls[5];
++	struct v4l2_ext_control controls[6];
+ 	unsigned int count = 0;
+ 
+ 	controls[count++] = (struct v4l2_ext_control) {
+@@ -651,6 +828,14 @@ static VAStatus hevc_submit(struct v4l2r_context *ctx, bool last_slice)
+ 		};
+ 	}
+ 
++	if (codec->num_entries) {
++		controls[count++] = (struct v4l2_ext_control) {
++			.id = V4L2_CID_STATELESS_HEVC_ENTRY_POINT_OFFSETS,
++			.ptr = codec->entries,
++			.size = sizeof(*codec->entries) * codec->num_entries,
++		};
++	}
++
+ 	if (codec->decode_mode == V4L2_STATELESS_HEVC_DECODE_MODE_SLICE_BASED)
+ 		return v4l2r_decode(ctx, controls, count,
+ 				    codec->first_slice, last_slice);
+@@ -663,7 +848,7 @@ static VAStatus hevc_process_slice(struct v4l2r_context *ctx,
+ 				   const uint8_t *data, size_t data_size)
+ {
+ 	struct hevc_context *codec = ctx->codec_priv;
+-	const uint8_t *slice_data = data + va_slice->slice_data_offset;
++	const uint8_t *slice_data;
+ 	struct hevc_slice_info info;
+ 	uint32_t data_byte_offset;
+ 	VAStatus status;
+@@ -677,6 +862,8 @@ static VAStatus hevc_process_slice(struct v4l2r_context *ctx,
+ 	    va_slice->slice_data_size > data_size - va_slice->slice_data_offset)
+ 		return VA_STATUS_ERROR_INVALID_BUFFER;
+ 
++	slice_data = data + va_slice->slice_data_offset;
++
+ 	/* Flush a full batch of slices as an intermediate request. */
+ 	if (codec->decode_mode == V4L2_STATELESS_HEVC_DECODE_MODE_SLICE_BASED &&
+ 	    codec->max_slice_params &&
+@@ -690,12 +877,24 @@ static VAStatus hevc_process_slice(struct v4l2r_context *ctx,
+ 			return status;
+ 
+ 		codec->num_slice_params = 0;
++		codec->num_entries = 0;
+ 		codec->first_slice = false;
+ 	}
+ 
+ 	hevc_parse_slice_header(codec, slice_data, va_slice->slice_data_size,
+ 				&info);
+ 
++	if (codec->max_entries &&
++	    (codec->va_pic.pic_fields.bits.entropy_coding_sync_enabled_flag ||
++	     codec->va_pic.pic_fields.bits.tiles_enabled_flag)) {
++		status = hevc_entry_points(codec, va_slice, &info);
++		if (status != VA_STATUS_SUCCESS) {
++			v4l2r_log("hevc: invalid slice entry points at POC %d, slice %u\n",
++				  codec->va_pic.CurrPic.pic_order_cnt, codec->num_slices);
++			return status;
++		}
++	}
++
+ 	if (codec->num_slices == 0 && info.valid) {
+ 		codec->decode_params.short_term_ref_pic_set_size =
+ 			info.short_term_ref_pic_set_size;
+@@ -750,6 +949,9 @@ static VAStatus hevc_init(struct v4l2r_context *ctx)
+ 	struct v4l2_query_ext_ctrl slice_params = {
+ 		.id = V4L2_CID_STATELESS_HEVC_SLICE_PARAMS,
+ 	};
++	struct v4l2_query_ext_ctrl offsets = {
++		.id = V4L2_CID_STATELESS_HEVC_ENTRY_POINT_OFFSETS,
++	};
+ 	struct v4l2_query_ext_ctrl ext_sps_st_rps = {
+ 		.id = V4L2_CID_STATELESS_HEVC_EXT_SPS_ST_RPS,
+ 	};
+@@ -796,6 +998,11 @@ static VAStatus hevc_init(struct v4l2r_context *ctx)
+ 	else
+ 		codec->max_slice_params = 0;
+ 
++	if (codec->max_slice_params && !v4l2r_query_control(ctx, &offsets) &&
++	    offsets.elem_size == sizeof(*codec->entries) &&
++	    (offsets.flags & V4L2_CTRL_FLAG_DYNAMIC_ARRAY))
++		codec->max_entries = offsets.dims[0] < 65536 ? offsets.dims[0] : 65536;
++
+ 	controls[0] = (struct v4l2_ext_control) {
+ 		.id = V4L2_CID_STATELESS_HEVC_DECODE_MODE,
+ 		.value = codec->decode_mode,
+@@ -815,6 +1022,9 @@ static void hevc_uninit(struct v4l2r_context *ctx)
+ {
+ 	struct hevc_context *codec = ctx->codec_priv;
+ 
++	free(codec->entries);
++	codec->entries = NULL;
++	codec->alloc_entries = 0;
+ 	free(codec->slice_params);
+ 	free(codec->va_slices);
+ 	codec->slice_params = NULL;
+@@ -830,6 +1040,7 @@ static VAStatus hevc_begin_picture(struct v4l2r_context *ctx)
+ 	codec->have_pic = false;
+ 	codec->nb_va_slices = 0;
+ 	codec->slices_consumed = 0;
++	codec->num_entries = 0;
+ 	codec->num_slice_params = 0;
+ 	codec->num_slices = 0;
+ 	codec->first_slice = true;
+diff --git a/src/context.c b/src/context.c
+index 68e177f..c87dd82 100644
+--- a/src/context.c
++++ b/src/context.c
+@@ -940,6 +940,9 @@ VAStatus v4l2r_DestroyContext(VADriverContextP va_ctx, VAContextID context_id)
+ 	if (ctx->video_fd >= 0 && ctx->streaming)
+ 		v4l2r_wait_completed(ctx, ctx->submitted);
+ 
++	/* A download must see either the live CAPTURE maps or the retained
++	 * backing. Never let it observe a half-transferred plane. */
++	pthread_rwlock_wrlock(&drv->picture_lock);
+ 	pthread_mutex_lock(&ctx->mutex);
+ 
+ 	if (ctx->video_fd >= 0 && ctx->streaming) {
+@@ -987,6 +990,7 @@ VAStatus v4l2r_DestroyContext(VADriverContextP va_ctx, VAContextID context_id)
+ 	ctx->codec = NULL;
+ 
+ 	pthread_mutex_unlock(&ctx->mutex);
++	pthread_rwlock_unlock(&drv->picture_lock);
+ 
+ 	/* Keep the memory (and mutex) for late lockers until vaTerminate(). */
+ 	pthread_mutex_lock(&drv->mutex);
+diff --git a/src/decode.c b/src/decode.c
+index 777750b..b4b0519 100644
+--- a/src/decode.c
++++ b/src/decode.c
+@@ -119,6 +119,8 @@ static int queue_buffer(struct v4l2r_context *ctx, struct v4l2_buffer *buffer)
+ 			  buffer->request_fd);
+ 	} else {
+ 		ctx->queued_capture |= UINT64_C(1) << buffer->index;
++		if (ctx->captures[buffer->index].surface)
++			ctx->captures[buffer->index].surface->decode_error = false;
+ 		/* Count decode submissions on the CAPTURE queue: one per frame,
+ 		 * and completed only when the decode (and thus its reference
+ 		 * reads) actually finishes, unlike the OUTPUT bitstream buffer
+@@ -183,6 +185,8 @@ static int dequeue_buffer(struct v4l2r_context *ctx, enum v4l2_buf_type type)
+ 		v4l2r_trace("DQBUF OUTPUT  #%u (bitstream consumed)\n",
+ 			  buffer.index);
+ 	} else {
++		if (buffer.index >= ctx->nb_captures)
++			return -EIO;
+ 		ctx->queued_capture &= ~(UINT64_C(1) << buffer.index);
+ 		ctx->completed++;
+ 		v4l2r_trace("DQBUF CAPTURE #%u (surface 0x%08x) decode done, "
+@@ -192,11 +196,13 @@ static int dequeue_buffer(struct v4l2r_context *ctx, enum v4l2_buf_type type)
+ 			  __builtin_popcountll(ctx->queued_capture));
+ 		if (buffer.index < ctx->nb_captures &&
+ 		    ctx->captures[buffer.index].surface) {
++			ctx->captures[buffer.index].surface->decode_error =
++				!!(buffer.flags & V4L2_BUF_FLAG_ERROR);
+ 			ctx->captures[buffer.index].surface->status =
+ 				VASurfaceReady;
+ 			/* Start the format conversion right away so it
+ 			 * overlaps subsequent decodes. */
+-			if (ctx->conv)
++			if (ctx->conv && !(buffer.flags & V4L2_BUF_FLAG_ERROR))
+ 				v4l2r_convert_kick(ctx, buffer.index);
+ 		}
+ 	}
+diff --git a/src/driver.c b/src/driver.c
+index 415fcad..8af8a75 100644
+--- a/src/driver.c
++++ b/src/driver.c
+@@ -882,6 +882,7 @@ VAStatus v4l2r_Terminate(VADriverContextP va_ctx)
+ 	v4l2r_handles_destroy(&drv->buffers);
+ 	v4l2r_handles_destroy(&drv->images);
+ 
++	pthread_rwlock_destroy(&drv->picture_lock);
+ 	pthread_mutex_destroy(&drv->mutex);
+ 
+ 	free(drv);
+@@ -975,6 +976,11 @@ VAStatus V4L2R_DRIVER_INIT(VADriverContextP va_ctx)
+ 	if (!drv)
+ 		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+ 
++	if (pthread_rwlock_init(&drv->picture_lock, NULL)) {
++		free(drv);
++		return VA_STATUS_ERROR_ALLOCATION_FAILED;
++	}
++
+ 	if (v4l2r_handles_init(&drv->configs, V4L2R_ID_OFFSET_CONFIG) < 0 ||
+ 	    v4l2r_handles_init(&drv->contexts, V4L2R_ID_OFFSET_CONTEXT) < 0 ||
+ 	    v4l2r_handles_init(&drv->surfaces, V4L2R_ID_OFFSET_SURFACE) < 0 ||
+@@ -985,6 +991,7 @@ VAStatus V4L2R_DRIVER_INIT(VADriverContextP va_ctx)
+ 		v4l2r_handles_destroy(&drv->surfaces);
+ 		v4l2r_handles_destroy(&drv->buffers);
+ 		v4l2r_handles_destroy(&drv->images);
++		pthread_rwlock_destroy(&drv->picture_lock);
+ 		free(drv);
+ 		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+ 	}
+diff --git a/src/image.c b/src/image.c
+index 6d5b0ef..774e720 100644
+--- a/src/image.c
++++ b/src/image.c
+@@ -135,11 +135,7 @@ VAStatus v4l2r_DeriveImage(VADriverContextP va_ctx, VASurfaceID surface_id,
+ 		return VA_STATUS_ERROR_INVALID_SURFACE;
+ 
+ 	/* Wait out any held-back decode and pending conversion first. */
+-	status = v4l2r_surface_ready(surface);
+-	if (status != VA_STATUS_SUCCESS)
+-		return status;
+-
+-	status = v4l2r_surface_view(drv, surface, true, &view);
++	status = v4l2r_client_view(drv, surface, true, &view);
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
+@@ -265,11 +261,7 @@ VAStatus v4l2r_GetImage(VADriverContextP va_ctx, VASurfaceID surface_id,
+ 		return VA_STATUS_ERROR_OPERATION_FAILED;
+ 
+ 	/* Wait out any held-back decode and pending conversion first. */
+-	status = v4l2r_surface_ready(surface);
+-	if (status != VA_STATUS_SUCCESS)
+-		return status;
+-
+-	status = v4l2r_surface_view(drv, surface, true, &view);
++	status = v4l2r_client_view(drv, surface, true, &view);
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
+@@ -361,11 +353,7 @@ VAStatus v4l2r_PutImage(VADriverContextP va_ctx, VASurfaceID surface_id,
+ 
+ 	/* A held-back decode into this surface (or a conversion still in
+ 	 * flight) would overwrite the upload; wait them out. */
+-	status = v4l2r_surface_ready(surface);
+-	if (status != VA_STATUS_SUCCESS)
+-		return status;
+-
+-	status = v4l2r_surface_view(drv, surface, true, &view);
++	status = v4l2r_client_view(drv, surface, true, &view);
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
+diff --git a/src/surface.c b/src/surface.c
+index 1953c6b..9157d20 100644
+--- a/src/surface.c
++++ b/src/surface.c
+@@ -101,6 +101,7 @@ VAStatus v4l2r_DestroySurfaces(VADriverContextP va_ctx, VASurfaceID *surface_lis
+ 		 * with the context (V4L2 cannot free single buffers) but is
+ 		 * detached from the surface and returned to the free pool
+ 		 * for reuse by later decodes. */
++		pthread_rwlock_rdlock(&drv->picture_lock);
+ 		v4l2r_surface_ready(surface);
+ 		if (surface->ctx && surface->capture_index >= 0)
+ 			v4l2r_context_release_capture(surface->ctx,
+@@ -111,6 +112,7 @@ VAStatus v4l2r_DestroySurfaces(VADriverContextP va_ctx, VASurfaceID *surface_lis
+ 		pthread_mutex_lock(&drv->mutex);
+ 		v4l2r_handles_free(&drv->surfaces, surface_list[i]);
+ 		pthread_mutex_unlock(&drv->mutex);
++		pthread_rwlock_unlock(&drv->picture_lock);
+ 	}
+ 
+ 	return VA_STATUS_SUCCESS;
+@@ -125,7 +127,7 @@ VAStatus v4l2r_SyncSurface(VADriverContextP va_ctx, VASurfaceID render_target)
+ 	if (!surface)
+ 		return VA_STATUS_ERROR_INVALID_SURFACE;
+ 
+-	return v4l2r_surface_ready(surface);
++	return v4l2r_client_view(drv, surface, false, NULL);
+ }
+ 
+ VAStatus v4l2r_QuerySurfaceStatus(VADriverContextP va_ctx,
+@@ -139,6 +141,7 @@ VAStatus v4l2r_QuerySurfaceStatus(VADriverContextP va_ctx,
+ 	if (!surface)
+ 		return VA_STATUS_ERROR_INVALID_SURFACE;
+ 
++	pthread_rwlock_rdlock(&drv->picture_lock);
+ 	/* A frame held back for reordering reports rendering until submitted. */
+ 	v4l2r_flush_surface(surface);
+ 
+@@ -152,6 +155,7 @@ VAStatus v4l2r_QuerySurfaceStatus(VADriverContextP va_ctx,
+ 	if (*status == VASurfaceReady && surface->convert_pending)
+ 		*status = VASurfaceRendering;
+ 
++	pthread_rwlock_unlock(&drv->picture_lock);
+ 	return VA_STATUS_SUCCESS;
+ }
+ 
+@@ -250,7 +254,8 @@ VAStatus v4l2r_surface_ready(struct v4l2r_surface *surface)
+ 	ctx = surface->ctx;
+ 	index = surface->capture_index;
+ 	if (!ctx || index < 0)
+-		return VA_STATUS_SUCCESS;
++		return surface->decode_error ? VA_STATUS_ERROR_DECODING_ERROR :
++					       VA_STATUS_SUCCESS;
+ 
+ 	uint64_t t0 = v4l2r_now_ns();
+ 	status = v4l2r_sync_capture(ctx, index);
+@@ -259,9 +264,28 @@ VAStatus v4l2r_surface_ready(struct v4l2r_surface *surface)
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
++	if (surface->decode_error)
++		return VA_STATUS_ERROR_DECODING_ERROR;
+ 	return v4l2r_convert_wait(surface);
+ }
+ 
++/* A context keeps the decoded plane mappings alive when it hands them to
++ * the surface. Once the view is resolved its contents can be read after
++ * unlocking, including the last frames that outlive vaDestroyContext(). */
++VAStatus v4l2r_client_view(struct v4l2r_driver *drv,
++			   struct v4l2r_surface *surface, bool need_maps,
++			   struct v4l2r_frame_view *view)
++{
++	VAStatus status;
++
++	pthread_rwlock_rdlock(&drv->picture_lock);
++	status = v4l2r_surface_ready(surface);
++	if (status == VA_STATUS_SUCCESS && view)
++		status = v4l2r_surface_view(drv, surface, need_maps, view);
++	pthread_rwlock_unlock(&drv->picture_lock);
++	return status;
++}
++
+ /* --- standalone surface backing --- */
+ 
+ void v4l2r_surface_free_backing(struct v4l2r_surface *surface)
+@@ -785,9 +809,7 @@ VAStatus v4l2r_ExportSurfaceHandle(VADriverContextP va_ctx, VASurfaceID surface_
+ 	 * conversion) to finish so a consumer that does not vaSyncSurface()
+ 	 * itself (e.g. --vo=dmabuf-wayland) cannot read a partially decoded
+ 	 * frame. No-op for unbound or already-idle surfaces. */
+-	v4l2r_surface_ready(surface);
+-
+-	status = v4l2r_surface_view(drv, surface, false, &view);
++	status = v4l2r_client_view(drv, surface, false, &view);
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
+diff --git a/src/v4l2_request.h b/src/v4l2_request.h
+index 3ad1db1..403b608 100644
+--- a/src/v4l2_request.h
++++ b/src/v4l2_request.h
+@@ -178,6 +178,7 @@ struct v4l2r_surface {
+ 	int capture_index;		/* CAPTURE buffer index, -1 if unbound */
+ 	VASurfaceStatus status;
+ 	struct v4l2r_surface_backing *backing;
++	bool decode_error; /* remains with the picture across context teardown */
+ 	/* A finished decode still needs (or is undergoing) format conversion
+ 	 * into the backing. Protected by ctx->mutex. */
+ 	bool convert_pending;
+@@ -206,6 +207,9 @@ struct v4l2r_frame_view {
+ VAStatus v4l2r_surface_view(struct v4l2r_driver *drv,
+ 			    struct v4l2r_surface *surface, bool need_maps,
+ 			    struct v4l2r_frame_view *view);
++VAStatus v4l2r_client_view(struct v4l2r_driver *drv,
++			   struct v4l2r_surface *surface, bool need_maps,
++			   struct v4l2r_frame_view *view);
+ void v4l2r_surface_free_backing(struct v4l2r_surface *surface);
+ 
+ /* Per CAPTURE buffer state, lives in the context that allocated it. The
+@@ -383,6 +387,9 @@ struct v4l2r_driver {
+ 	struct v4l2r_handles surfaces;
+ 	struct v4l2r_handles buffers;
+ 	struct v4l2r_handles images;
++	/* Take before ctx->mutex and the handle mutex. Readers resolve a
++	 * picture, the writer transfers it out of the closing context. */
++	pthread_rwlock_t picture_lock;
+ 	pthread_mutex_t mutex;
+ 
+ 	/* Destroyed contexts, freed in vaTerminate(); protected by mutex. */
