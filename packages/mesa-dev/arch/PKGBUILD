@@ -1,0 +1,175 @@
+# Written by tools/pkgrepo twins from ../../mesa/arch/PKGBUILD: change
+# that recipe, not this one. mesa-dev is mesa built from the main branch of
+# OrchardLinux/mesa ([orchard-edge]): it provides mesa at its version and
+# conflicts with it, so installing it swaps mesa out, and installing
+# mesa again swaps it back. tools/pkgrepo edge moves the commit.
+
+# Mesa from OrchardLinux's fork, in the place of Arch's mesa package on every
+# board. On the 64-bit boards (aarch64), one build of:
+#
+# - the Vulkan drivers for the Apple PowerVR GPUs orchard's powervr kernel
+#   driver runs (the A10's and the A9's) and for the A12's G11 (asahi);
+# - OpenGL, GLES, EGL, GBM and GLX with the drivers the tablets use: Zink (the
+#   GPU desktop, on the Vulkan driver above), asahi, and llvmpipe and softpipe
+#   (software OpenGL, on every board and wherever the GPU is not used).
+#
+# On the 32-bit boards (armv7h), one build: OpenGL, GLES 2, EGL, GBM and GLX
+# with sgx, the Gallium driver for the PowerVR SGX543 of the A5, A5X and A6
+# (Project Cascadia's, on orchard's apple-sgx kernel driver; it draws GLES 2),
+# and softpipe (software OpenGL wherever the GPU is not used). No LLVM: the
+# SGX's shaders compile without it, and llvmpipe is too big for a 1 GB phone.
+# sgx takes the one piece of iOS's GL driver it needs, the 3D pass's event
+# program, from the board's GPU firmware (orchard installs it as
+# /lib/firmware/apple/sgx543-<board>/gl-event.pds). A source without sgx (a
+# Mesa release before it) builds softpipe alone.
+#
+# Zink comes from the fork so that its changes for the A9 reach the tablet;
+# they act only on a device whose Vulkan driver names itself the A9's, and
+# one of them is a default in this package's 00-mesa-defaults.conf (S3TC
+# textures transcoded to ETC2). Arch's drivers for other hardware and its
+# VA-API drivers are left out: no board has that hardware.
+#
+# With it gpu-probe, a login session's test that this stack draws on the
+# board it runs on. The kernel side is orchard's.
+#
+# The name is Arch's, so that `pacman -S mesa` and `pacman -Syu` take this
+# package from [orchard], which is listed first. The epoch is Arch's too: what
+# depends on a mesa version, and a tablet that still has Arch's mesa, both
+# compare against 1:. tools/pkgrepo bump writes _commit, pkgver, pkgrel and the
+# archive's checksum when OrchardLinux/mesa moves (see ../source.json).
+
+pkgname=mesa-dev
+_commit=73b2de939592cc5ed0b6a051616df2cec567cb20
+epoch=1
+# Mesa's version, the commit's number on the fork's main branch (so that a
+# newer commit is a newer package), and the commit.
+pkgver=27.0.0.15.233644.g73b2de93959
+pkgrel=1
+pkgdesc="Mesa from the OrchardLinux fork: OpenGL through Zink or in software, the asahi drivers (OpenGL and Vulkan) for the Apple A12 GPU, the Vulkan driver for the Apple PowerVR GPUs, OpenGL ES on the SGX543 of the 32-bit boards, and the desktop's GPU probe"
+url="https://github.com/OrchardLinux/mesa"
+license=('MIT')
+arch=('aarch64' 'armv7h')
+options=('!lto' '!debug')
+depends=('expat' 'gcc-libs' 'glibc' 'libdrm' 'libglvnd' 'libx11' 'libxcb' 'libxext' 'libxshmfence' 'libxxf86vm'
+         'wayland' 'zlib')
+# libLLVM.so: llvmpipe runs on the LLVM this was built with; makepkg records its version.
+depends_aarch64=('libdisplay-info' 'libLLVM.so' 'spirv-tools' 'systemd-libs' 'vulkan-icd-loader' 'zstd')
+makedepends=('bison' 'flex' 'libxfixes' 'libxkbcommon' 'libxrandr' 'meson' 'ninja' 'pkgconf' 'python-mako'
+             'python-packaging' 'python-ply' 'python-yaml' 'wayland-protocols' 'xorgproto')
+# Clang and libclc compile the Vulkan driver's internal shaders at build time only.
+makedepends_aarch64=('clang' 'glslang' 'libclc' 'llvm' 'spirv-llvm-translator' 'vulkan-headers')
+# mesa-orchard: this package's name while omarchy-a built it.
+provides=("mesa-libgl=${epoch}:${pkgver}-${pkgrel}" 'opengl-driver' "mesa-orchard=${pkgver}-${pkgrel}")
+provides_aarch64=('vulkan-driver' "vulkan-powervr-orchard=${pkgver}-${pkgrel}")
+conflicts=('mesa-libgl' 'mesa-orchard')
+conflicts_aarch64=('vulkan-powervr' 'vulkan-powervr-orchard')
+source=("mesa-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz" gpu-probe.c)
+sha256sums=('e005fd1da36e436ebd825e704815b0eadf7d03fc1a2f745eef6fd5287bc59c87'
+            '56a6d39884a71294c3fe3674efad3152199ee08f70f89f9ea5822ae0cf0520d0')
+
+# Configure DIR with OPTIONS, unless it is configured with them already: a
+# local build keeps its build directory (ci/build-package), and ninja then
+# compiles only what changed. Other options, compiler or flags: anew.
+_configure() {
+	local dir=$1
+	shift
+	local options
+	options=$(printf '%s\n' "mesa-${_commit}" "$@" "${CC:-}" "$CFLAGS" "$CXXFLAGS" "$LDFLAGS" | sha256sum)
+	if [[ -f $dir/build.ninja && $(cat "$dir/.options" 2>/dev/null) == "$options" ]]; then
+		return
+	fi
+	rm -rf "$dir"
+	meson setup "mesa-${_commit}" "$dir" "$@"
+	echo "$options" > "$dir/.options"
+}
+
+build() {
+	# Not arch-meson: its --auto-features=enabled turns on Mesa features this
+	# package leaves out.
+	local common=(--prefix=/usr --wrap-mode=nodownload -Db_lto=false -Dgles1=disabled
+		-Dvideo-codecs= -Dtools= -Dvulkan-layers= -Dbuild-tests=false -Dplatforms=x11,wayland
+		-Dopengl=true -Dgles2=enabled -Degl=enabled -Dgbm=enabled -Dglx=dri -Dglvnd=enabled
+		-Dgallium-va=disabled -Dgallium-rusticl=false -Dgallium-extra-hud=false -Dlmsensors=disabled
+		-Dvalgrind=disabled -Dlibunwind=disabled -Dteflon=false)
+	if [[ $CARCH == armv7h ]]; then
+		# X11 and GLX for Xwayland as in Arch's mesa; sgx where the source has it.
+		local gallium=softpipe
+		! grep -q "'sgx'" "mesa-${_commit}/meson.options" || gallium=sgx,softpipe
+		_configure build "${common[@]}" --buildtype=release -Db_ndebug=true -Dllvm=disabled \
+			-Dvulkan-drivers= -Dgallium-drivers="${gallium}" -Dzstd=disabled -Dshader-cache=disabled \
+			-Dmicrosoft-clc=disabled -Dspirv-tools=disabled
+	else
+		# One build of everything: Mesa's shared code compiles once.
+		# - The Vulkan drivers: imagination (the PowerVR GPUs of the A9 and
+		#   A10, on orchard's powervr kernel driver) and asahi (Honeykrisp,
+		#   the A12's G11). debugoptimized, as they have been tested on the
+		#   devices: with it Mesa's Vulkan runtime logs the drivers' errors and
+		#   warnings (MESA_VK_LOG). Its -g goes with the strip; its -O2 is what
+		#   makepkg's CFLAGS give every file anyway, coming after meson's.
+		# - OpenGL: X11 and GLX are for applications under Xwayland, as in
+		#   Arch's mesa; asahi is the A12's GPU (G11), which OrchardLinux/mesa
+		#   builds it for.
+		_configure build "${common[@]}" --buildtype=debugoptimized -Db_ndebug=true -Dllvm=enabled \
+			-Dshared-llvm=enabled -Dvulkan-drivers=imagination,asahi \
+			-Dgallium-drivers=zink,llvmpipe,softpipe,asahi
+	fi
+	ninja -C build
+	# This package's GBM, and the system's libglvnd and libdrm in front of it:
+	# what the desktop draws through.
+	${CC:-cc} ${CFLAGS} -Wall -Wextra -I"mesa-${_commit}/src/gbm/main" gpu-probe.c -o gpu-probe ${LDFLAGS} \
+		-Lbuild/src/gbm -lgbm $(pkg-config --cflags --libs egl glesv2 libdrm)
+}
+
+package() {
+	DESTDIR="${pkgdir}" meson install -C build --no-rebuild
+	# The drivers that make this package what the image needs.
+	local gallium=("${pkgdir}"/usr/lib/libgallium-*.so)
+	[[ ${#gallium[@]} == 1 ]]
+	if [[ $CARCH == armv7h ]]; then
+		local drivers=(softpipe) files=(lib/dri/swrast_dri.so)
+		if grep -q "'sgx'" "mesa-${_commit}/meson.options"; then
+			drivers+=(apple_sgx) files+=(lib/dri/apple_sgx_dri.so)
+		fi
+		for driver in "${drivers[@]}"; do grep -q "${driver}" "${gallium[0]}"; done
+		for file in lib/libEGL_mesa.so.0 lib/libGLX_mesa.so.0 lib/libgbm.so.1 lib/gbm/dri_gbm.so "${files[@]}" \
+			share/glvnd/egl_vendor.d/50_mesa.json; do
+			[[ -e ${pkgdir}/usr/${file} ]]
+		done
+		install -Dm 755 gpu-probe "${pkgdir}/usr/lib/orchard/gpu-probe"
+		install -d "${pkgdir}/usr/lib/omarchy-a"
+		ln -s ../orchard/gpu-probe "${pkgdir}/usr/lib/omarchy-a/gpu-probe"
+		install -Dm 644 "mesa-${_commit}/docs/license.rst" "${pkgdir}/usr/share/licenses/${pkgname}/license.rst"
+		return
+	fi
+	for driver in zink llvmpipe softpipe asahi; do grep -q "${driver}" "${gallium[0]}"; done
+	for file in lib/libEGL_mesa.so.0 lib/libGLX_mesa.so.0 lib/libgbm.so.1 lib/gbm/dri_gbm.so lib/dri/zink_dri.so \
+		lib/dri/asahi_dri.so \
+		lib/dri/swrast_dri.so lib/dri/kms_swrast_dri.so share/glvnd/egl_vendor.d/50_mesa.json; do
+		[[ -e ${pkgdir}/usr/${file} ]]
+	done
+	# The A9's Zink default, S3TC textures transcoded to ETC2, is in this file.
+	grep -A 3 '<device driver="zink" device="g5p">' "${pkgdir}/usr/share/drirc.d/00-mesa-defaults.conf" |
+		grep -q '<option name="transcode_s3tc" value="1" />'
+
+	# The Vulkan drivers' driconf defaults, which meson installs with them: this
+	# package has never shipped them (Honeykrisp's are for DXVK and vkd3d, PowerVR's is empty).
+	rm "${pkgdir}"/usr/share/drirc.d/00-{hk,pvr}-defaults.conf
+	# The Vulkan drivers' manifests under the names this package has always
+	# given them, without meson's architecture suffix.
+	local icd
+	for icd in powervr_mesa asahi; do
+		mv "${pkgdir}/usr/share/vulkan/icd.d/${icd}_icd.${CARCH}.json" "${pkgdir}/usr/share/vulkan/icd.d/${icd}_icd.json"
+	done
+	grep -q '"library_path": "/usr/lib/libvulkan_powervr_mesa.so"' "${pkgdir}/usr/share/vulkan/icd.d/powervr_mesa_icd.json"
+	grep -q '"library_path": "/usr/lib/libvulkan_asahi.so"' "${pkgdir}/usr/share/vulkan/icd.d/asahi_icd.json"
+	[[ -e ${pkgdir}/usr/lib/libvulkan_powervr_mesa.so && -e ${pkgdir}/usr/lib/libvulkan_asahi.so ]]
+	install -Dm 755 gpu-probe "${pkgdir}/usr/lib/orchard/gpu-probe"
+	# Where omarchy-a's login session looks for it.
+	install -d "${pkgdir}/usr/lib/omarchy-a"
+	ln -s ../orchard/gpu-probe "${pkgdir}/usr/lib/omarchy-a/gpu-probe"
+	install -Dm 644 "mesa-${_commit}/docs/license.rst" "${pkgdir}/usr/share/licenses/${pkgname}/license.rst"
+}
+
+# The twin of mesa.
+provides+=("mesa=${epoch}:${pkgver}")
+conflicts+=(mesa)

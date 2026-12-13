@@ -91,6 +91,7 @@ BASES = {'arch': {'recipe': 'arch/PKGBUILD', 'arches': ('aarch64', 'armv7h')},
          'alpine': {'recipe': 'alpine/APKBUILD', 'arches': ('aarch64', 'armv7')}}
 ARCHES = BASES['arch']['arches']
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY', 'OrchardLinux/packages')
+# The sets below name packages; a -dev twin builds as its package does (settings_name).
 # Packages whose compile is long enough for a compiler cache to pay.
 CCACHE = {'mesa', 'qt6-declarative', 'wpewebkit'}
 # Packages whose armv7h build compiles with the runner's own 64-bit clang and lld
@@ -141,6 +142,13 @@ def names(base=None, repository=None):
 def repository_of(name):
     """The pacman repository that publishes NAME: [orchard-edge] for a -dev twin, else [orchard]."""
     return EDGE if 'twin' in pin(name) else 'orchard'
+
+
+def settings_name(name):
+    """The package whose build settings (CCACHE, NATIVE_CLANG, KEEP_BUILD, TIMEOUTS) NAME takes: a -dev
+    twin's are its package's, so mesa-dev builds as mesa does."""
+    path = PACKAGES / name / 'source.json'
+    return json.loads(path.read_text()).get('twin', name) if path.is_file() else name
 
 
 def twins():
@@ -307,11 +315,11 @@ def plan(args):
             index, recorded = published(arch, base, repository), state(arch, base, repository)
             where = f'{base}/{arch}' + ('' if repository == 'orchard' else f' {repository}')
             for name in wanted:
-                built = recipe(name, base)
+                built, like = recipe(name, base), settings_name(name)
                 if index.get(name) != built['version']:
                     builds.append({'package': name, 'base': base, 'arch': arch, 'version': built['version'],
-                                   'ccache': name in CCACHE, 'timeout': TIMEOUTS.get(name, TIMEOUT),
-                                   'native_clang': base == 'arch' and arch == 'armv7h' and name in NATIVE_CLANG})
+                                   'ccache': like in CCACHE, 'ccache_from': like, 'timeout': TIMEOUTS.get(like, TIMEOUT),
+                                   'native_clang': base == 'arch' and arch == 'armv7h' and like in NATIVE_CLANG})
                     print(f'build   {where:15} {name} {built["version"]} (published: {index.get(name, "nothing")})',
                           file=sys.stderr)
                 elif recorded.get(name, {}).get('recipe') not in (None, recipe_digest(name, base)):
@@ -412,7 +420,8 @@ def traits(args):
     """How a package's builds go, for ci/build-package."""
     if args.name not in names():
         fail(f'no package {args.name}')
-    print(json.dumps({'ccache': args.name in CCACHE, 'keep_build': args.name in KEEP_BUILD}))
+    like = settings_name(args.name)
+    print(json.dumps({'ccache': like in CCACHE, 'keep_build': like in KEEP_BUILD}))
 
 
 def local(args):
@@ -459,8 +468,9 @@ def source_trees():
     trees = {}
     for item in filter(None, os.environ.get('ORCHARD_PACKAGE_SOURCE', '').split(',')):
         name, sep, directory = item.partition('=')
-        if not sep or name not in KEEP_BUILD:
-            fail(f'ORCHARD_PACKAGE_SOURCE: {item}: NAME=DIR, NAME one of {", ".join(sorted(KEEP_BUILD))}')
+        if not sep or settings_name(name) not in KEEP_BUILD:
+            fail(f'ORCHARD_PACKAGE_SOURCE: {item}: NAME=DIR, NAME one of {", ".join(sorted(KEEP_BUILD))} '
+                 'or its -dev twin')
         if not Path(directory).expanduser().is_dir():
             fail(f'ORCHARD_PACKAGE_SOURCE: {directory} is no directory')
         trees[name] = Path(directory).expanduser().resolve()
@@ -1094,10 +1104,21 @@ def twin_files(name, pkgrel):
     if text.count(released['sha256']) != 1:
         fail(f'{release}: the recipe does not name its archive checksum once, which its twin {name} needs')
     text = text.replace(released['sha256'], source['sha256'])
+    # Twins never replace: nothing moves to one by itself (mesa's replaces its old name, mesa-orchard).
+    text = re.sub(r'^replaces(_[a-z0-9]+)?=\(.*?\)\n', '', text, flags=re.M | re.S)
     text = TWIN_HEADER.format(name=name, release=release, repository=source['repository']) + text
     # After the recipe's own lists, so that they add to them.
-    text = text.rstrip('\n') + f'\n\n# The twin of {release}.\nprovides+=("{release}=${{pkgver}}")\nconflicts+=({release})\n'
-    files = {path.name: path.read_text() for path in directory.iterdir() if path.is_file() and path.name != 'PKGBUILD'}
+    # At the package's epoch where it has one (mesa's 1:, which what depends on mesa compares against).
+    epoch = '${epoch}:' if re.search(r'^epoch=', text, re.M) else ''
+    text = (text.rstrip('\n') +
+            f'\n\n# The twin of {release}.\nprovides+=("{release}={epoch}${{pkgver}}")\nconflicts+=({release})\n')
+    # Every file the package's build takes (ci/container-build copies them into one flat directory):
+    # its own (mesa's gpu-probe.c), its patches and tests, and its arch/ files.
+    files = {}
+    for folder in (PACKAGES / release, PACKAGES / release / 'patches', PACKAGES / release / 'tests', directory):
+        if folder.is_dir():
+            files.update((path.name, path.read_text()) for path in folder.iterdir()
+                         if path.is_file() and path.name not in ('source.json', 'PKGBUILD'))
     files['PKGBUILD'] = text
     return files
 

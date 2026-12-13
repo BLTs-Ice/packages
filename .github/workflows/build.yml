@@ -59,14 +59,17 @@ jobs:
           path: local
           merge-multiple: true
       # The compiler cache of the package's last build: only what changed in
-      # its source compiles again.
+      # its source compiles again. A -dev twin without one of its own starts
+      # from its package's (ccache_from: mesa-dev from mesa's).
       - uses: actions/cache/restore@v4
         if: matrix.ccache
         id: ccache
         with:
           path: .ccache
           key: ccache-${{ matrix.package }}-${{ matrix.base }}-${{ matrix.arch }}-${{ hashFiles(format('packages/{0}/**', matrix.package)) }}
-          restore-keys: ccache-${{ matrix.package }}-${{ matrix.base }}-${{ matrix.arch }}-
+          restore-keys: |
+            ccache-${{ matrix.package }}-${{ matrix.base }}-${{ matrix.arch }}-
+            ccache-${{ matrix.ccache_from }}-${{ matrix.base }}-${{ matrix.arch }}-
       - name: Build
         env:
           CCACHE: ${{ matrix.ccache && '1' || '' }}
