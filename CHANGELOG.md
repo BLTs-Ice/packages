@@ -23,6 +23,13 @@ to `main` publishes every changed version at once, so when merging, rename
   It needs a kernel that swaps out shared GPU buffers (the dev kernels
   since 2026-12-12); with an older one nothing changes (Chris Durham).
 
+### ladybird 2026.12.13-3
+
+- Web pages that use WebAssembly run on the iPad 6 and the other tablets
+  whose processors lack the newer ARM atomic instructions (A9, A10):
+  before, the WebAssembly engine stopped such pages. With the fix from
+  ricktav (OrchardLinux/ladybird#1).
+
 ### ladybird 2026.12.13-1 (new)
 
 - Ladybird, the independent web browser, for the tablets: OrchardLinux/ladybird's
