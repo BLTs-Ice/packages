@@ -13,7 +13,7 @@
 # (qtengine) reaches it.
 pkgname=ladybird-dev
 pkgver=2026.12.13.99410.g3dc7dfc011e
-pkgrel=2
+pkgrel=3
 pkgdesc='Truly independent web browser, with touch input and the desktop theme'
 arch=('aarch64')
 url='https://github.com/OrchardLinux/ladybird'
@@ -82,6 +82,15 @@ build() {
   # The Rust toolchain rust-toolchain.toml names, fetched by rustup.
   export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
   rustup toolchain install --profile minimal "${RUSTUP_TOOLCHAIN}"
+  # The libraries vcpkg builds for Ladybird (Skia, ANGLE, FFmpeg, ICU and the
+  # rest) took most of an hour on every build: keep them with the compiler
+  # cache, which CI keeps from one build to the next, so a change to Ladybird
+  # itself builds only Ladybird. Ladybird adds this to its own binary cache,
+  # which is inside the build tree.
+  if [[ -d /ccache && -w /ccache ]]; then
+    mkdir -p /ccache/vcpkg
+    export VCPKG_BINARY_SOURCES="files,/ccache/vcpkg,readwrite"
+  fi
   # Qt is the system's, so its platform theme (qtengine) reaches Ladybird.
   BUILD_PRESET=Release ./Meta/ladybird.py build
 }
