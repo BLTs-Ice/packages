@@ -1,0 +1,131 @@
+# Written by tools/pkgrepo twins from ../../ladybird/arch/PKGBUILD: change
+# that recipe, not this one. ladybird-dev is ladybird built from the orchard branch of
+# OrchardLinux/ladybird ([orchard-edge]): it provides ladybird at its version and
+# conflicts with it, so installing it swaps ladybird out, and installing
+# ladybird again swaps it back. tools/pkgrepo edge moves the commit.
+
+# Ladybird from OrchardLinux/ladybird: upstream Ladybird with the tablets'
+# changes on its `orchard` branch (touch input, the on-screen keyboard, the
+# desktop's theme colors, system-wide default settings, an ARMv8.0 baseline
+# for Apple's A9 and A10). Laid out as upstream Omarchy's ladybird-bin lays out
+# Ladybird's own Linux package: under /opt/ladybird, with its desktop
+# integration in /usr. Built against the system's Qt, so Qt's platform theme
+# (qtengine) reaches it.
+pkgname=ladybird-dev
+pkgver=2026.12.13.99410.g3dc7dfc011e
+pkgrel=2
+pkgdesc='Truly independent web browser, with touch input and the desktop theme'
+arch=('aarch64')
+url='https://github.com/OrchardLinux/ladybird'
+license=('BSD-2-Clause' 'LGPL-2.1-or-later' 'Unicode-3.0')
+depends=(
+  'fontconfig'
+  'glib2'
+  'glibc'
+  'libdrm'
+  'libgcc'
+  'libglvnd'
+  'libpulse'
+  'libstdc++'
+  'libxkbcommon'
+  'qt6-base'
+  'qt6-multimedia'
+  'qt6-positioning'
+  'qt6-wayland'
+  'ttf-liberation'
+  'vulkan-icd-loader'
+  'wayland'
+)
+makedepends=(
+  'autoconf-archive' 'automake' 'cmake' 'curl' 'git' 'libpipewire' 'libva' 'nasm'
+  'ninja' 'patchelf' 'pkgconf' 'python' 'qt6-tools' 'rustup' 'tar' 'unzip'
+  'vulkan-headers' 'xcb-util-wm' 'zip'
+)
+provides=('ladybird-bin')
+conflicts=('ladybird-bin')
+backup=('etc/xdg/Ladybird/Settings.json')
+# The build's own flags (as the AUR's ladybird-git): makepkg's would change
+# what is compiled from the build that was tested.
+options=('!lto' '!debug' '!buildflags')
+_commit=3dc7dfc011e293dbaa1227910f107021c125dff2
+source=("ladybird-${_commit}.tar.gz::https://codeload.github.com/OrchardLinux/ladybird/tar.gz/${_commit}")
+sha256sums=('cf190f8f95a71ca2cd802dd28939610441488bebfddec179e4773a9600e27549')
+
+prepare() {
+  cd "ladybird-${_commit}"
+  # A source archive has no git: the build takes its revision from here.
+  echo "${_commit}" > REVISION
+  # pacman brings Ladybird's updates.
+  sed -i 's/^option(LADYBIRD_ENABLE_UPDATE_CHECK "Check for newer releases of Ladybird" ON)$/option(LADYBIRD_ENABLE_UPDATE_CHECK "Check for newer releases of Ladybird" OFF)/' \
+    Meta/CMake/cmake_options.cmake
+  grep -q '^option(LADYBIRD_ENABLE_UPDATE_CHECK ".*" OFF)$' Meta/CMake/cmake_options.cmake
+  # The Release build, its libraries shared (as tested on the tablets), but
+  # without debug information, for the portable baseline (ARMv8.0 on this
+  # branch), and without Ladybird's own tests.
+  python3 - <<'PY'
+import json
+path = "Meta/CMake/presets/CMakeBasePresets.json"
+presets = json.load(open(path))
+for preset in presets["configurePresets"]:
+    if preset["name"] == "Release_base":
+        preset["cacheVariables"]["CMAKE_BUILD_TYPE"] = "Release"
+json.dump(presets, open(path, "w"), indent=4)
+PY
+  sed -i 's/^\(option(LADYBIRD_BASELINE_CPU_TARGET ".*"\) OFF)$/\1 ON)/' Meta/CMake/cmake_options.cmake
+  grep -q '^option(LADYBIRD_BASELINE_CPU_TARGET ".*" ON)$' Meta/CMake/cmake_options.cmake
+  sed -i 's/^    include(CTest)$/    set(BUILD_TESTING OFF CACHE BOOL "" FORCE)\n    include(CTest)/' CMakeLists.txt
+  grep -q 'set(BUILD_TESTING OFF CACHE BOOL "" FORCE)' CMakeLists.txt
+}
+
+build() {
+  cd "ladybird-${_commit}"
+  # The Rust toolchain rust-toolchain.toml names, fetched by rustup.
+  export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+  rustup toolchain install --profile minimal "${RUSTUP_TOOLCHAIN}"
+  # Qt is the system's, so its platform theme (qtengine) reaches Ladybird.
+  BUILD_PRESET=Release ./Meta/ladybird.py build
+}
+
+package() {
+  cd "ladybird-${_commit}"
+  local build=Build/release
+  # Ladybird itself under /opt/ladybird, where the command and the desktop
+  # integration that ladybird_SystemIntegration puts in /usr point; the build's
+  # own prefix is /usr/local. Ladybird's Linux packages leave out
+  # ladybird_Freedesktop: those files would be a second copy beside /usr's.
+  DESTDIR="${pkgdir}" cmake --install "${build}" --component ladybird_Runtime --prefix /opt/ladybird
+  DESTDIR="${pkgdir}" cmake --install "${build}" --component ladybird_SystemIntegration
+  [[ -x "${pkgdir}/opt/ladybird/bin/ladybird" && ! -e "${pkgdir}/usr/local" ]]
+
+  # Ladybird's own shared libraries (the LGPL ones it builds) beside it, found
+  # through the binaries' RPATH, whatever the install rules already took.
+  local root="${pkgdir}/opt/ladybird" vcpkg_lib file lib
+  vcpkg_lib=$(find "${build}/vcpkg_installed" -maxdepth 2 -type d -name lib | grep -v debug | head -1)
+  install -d "${root}/lib"
+  for _ in 1 2 3; do
+    while read -r file; do
+      LD_LIBRARY_PATH="${vcpkg_lib}:${root}/lib" ldd "${file}" 2>/dev/null | awk '/=> \//{print $3}' |
+        while read -r lib; do
+          case "${lib}" in "${PWD}/${vcpkg_lib}"/*|"${vcpkg_lib}"/*) [[ -e "${root}/lib/${lib##*/}" ]] || cp -L "${lib}" "${root}/lib/";; esac
+        done
+    done < <(find "${root}" -type f \( -perm -u+x -o -name '*.so*' \))
+  done
+  while read -r file; do
+    file -b "${file}" | grep -q ELF || continue
+    case "${file}" in "${root}/lib/"*) patchelf --set-rpath '$ORIGIN' "${file}" ;; *) patchelf --set-rpath '$ORIGIN/../lib' "${file}" ;; esac
+  done < <(find "${root}" -type f \( -perm -u+x -o -name '*.so*' \))
+  # Nothing left that the system does not provide.
+  ! find "${root}" -type f \( -perm -u+x -o -name '*.so*' \) -exec sh -c 'file -b "$1" | grep -q ELF && ldd "$1" | grep "not found"' sh {} \; | grep -q .
+
+  # Every profile's defaults, a profile's own choice winning: scrollbars that
+  # show while a page scrolls and then fade; the app and websites light or
+  # dark as the desktop's theme; the chrome in that theme's colors.
+  install -d "${pkgdir}/etc/xdg/Ladybird"
+  echo '{"appearance": {"alwaysShowScrollbars": false, "interfaceTheme": "system", "websiteColorScheme": "system", "colorTheme": "desktop"}}' \
+    > "${pkgdir}/etc/xdg/Ladybird/Settings.json"
+  install -Dm644 LICENSE -t "${pkgdir}/usr/share/licenses/${pkgname}/"
+}
+
+# The twin of ladybird.
+provides+=("ladybird=${pkgver}")
+conflicts+=(ladybird)

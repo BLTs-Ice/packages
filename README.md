@@ -33,6 +33,7 @@ built for both.
 | `omafox` | yes | yes | Firefox follows the Omarchy theme. |
 | `omacalc` | - | yes | Omarchy's calculator, which upstream Omarchy publishes for 64-bit only. |
 | `qtengine` | - | yes | The Qt platform theme Omarchy paints Qt apps in the theme's colors with, from Omarchy's recipe; upstream Omarchy publishes it for 64-bit only. |
+| `ladybird` | yes | - | Ladybird from [OrchardLinux/ladybird](https://github.com/OrchardLinux/ladybird) (`orchard` branch: touch input, the on-screen keyboard, the desktop's theme colors, system-wide defaults, an ARMv8.0 baseline for the A9 and A10), laid out like upstream Omarchy's `ladybird-bin`; replaces it. Painting on the GPU is off by default: `ladybird --force-enable-features=gpu_painting` turns it on, for Mesa's PowerVR driver too. |
 | `omarchy-speedtest` | - | yes | The Network Speed Test's client (`/usr/lib/omarchy/speedtest`), from [omacom/omarchy-speedtest](https://github.com/omacom/omarchy-speedtest), which upstream Omarchy publishes for 64-bit only. Follows its releases. |
 | `yay` | yes | yes | The AUR helper Omarchy's menu runs (Install > AUR, Install > Browser and the others that build from the AUR), from [Jguer/yay](https://github.com/Jguer/yay) with the AUR's recipe. Follows its releases. Arch Linux ARM has none; upstream Omarchy publishes it for 64-bit only, and with `[orchard]` first, 64-bit tablets take ours as well: one package for every board. |
 | `omarchy-a` | yes | yes | Omarchy A's own files: the touch desktop, its configuration and system defaults, from [OrchardLinux/omarchy-a](https://github.com/OrchardLinux/omarchy-a), built with its Makefile. Follows its releases; nothing is built until its first release that builds this way. Conflicts with upstream Omarchy's `omarchy`. |
@@ -43,8 +44,9 @@ built for both.
 ### The edge repository
 
 `[orchard-edge]` holds only the **-dev twins**: our own apps and Mesa built from their
-source's `main` instead of its releases, as upstream Omarchy's edge channel
-has `omarchy-dev`. Each follows its main within about 20 minutes.
+source's `main` (Ladybird: its `orchard` branch) instead of its releases, as
+upstream Omarchy's edge channel has `omarchy-dev`. Each follows its branch
+within about 20 minutes.
 
 | Package | Built from | Twin of |
 |---|---|---|
@@ -53,6 +55,7 @@ has `omarchy-dev`. Each follows its main within about 20 minutes.
 | `omacam-dev` | `main` of [OrchardLinux/camera](https://github.com/OrchardLinux/camera) | `omacam` |
 | `omactivity-dev` | `main` of [OrchardLinux/omactivity](https://github.com/OrchardLinux/omactivity) | `omactivity` |
 | `mesa-dev` | `main` of [OrchardLinux/mesa](https://github.com/OrchardLinux/mesa) | `mesa` |
+| `ladybird-dev` | `orchard` of [OrchardLinux/ladybird](https://github.com/OrchardLinux/ladybird) | `ladybird` |
 
 Each is built for every architecture its package is (aarch64 and armv7h). A
 twin **provides** its package at its own version and **conflicts** with it, so
@@ -138,10 +141,10 @@ Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$a
 ```
 
 ```sh
-pacman -Sy omarchy-a-dev omaweb-dev omacam-dev omactivity-dev mesa-dev   # answer yes to removing each release package
+pacman -Sy omarchy-a-dev omaweb-dev omacam-dev omactivity-dev mesa-dev ladybird-dev   # answer yes to removing each release package
 ```
 
-Back to releases: `pacman -S omarchy-a omaweb omacam omactivity mesa`, then remove
+Back to releases: `pacman -S omarchy-a omaweb omacam omactivity mesa ladybird`, then remove
 the `[orchard-edge]` entry. It is signed like `[orchard]` (the same key, once
 it exists: docs/signing.md).
 
@@ -273,8 +276,9 @@ carries it moves on its own, and tablets get it with the next update:
   (`packages/wpewebkit/keys/`) and every patch of the recipe still applies.
   When one does not, the *Follow sources* run fails with the reason and
   nothing moves until the recipe is fixed (its PKGBUILD says how);
-- a new commit on the `main` of a source with a -dev twin (omarchy-a, omaweb,
-  camera, omactivity) moves that twin in `[orchard-edge]`; `[orchard]` does
+- a new commit on the followed branch of a source with a -dev twin (the `main`
+  of omarchy-a, omaweb, camera and omactivity, Ladybird's `orchard`) moves that
+  twin in `[orchard-edge]`; `[orchard]` does
   not change.
 
 How: the workflow *Follow sources* moves the pin (commit or orchard version,

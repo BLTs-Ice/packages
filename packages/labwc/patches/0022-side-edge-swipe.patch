@@ -1,0 +1,266 @@
+diff --git a/include/config/touch.h b/include/config/touch.h
+index 8ac2818..56af93b 100644
+--- a/include/config/touch.h
++++ b/include/config/touch.h
+@@ -14,6 +14,12 @@ struct touch_config_entry {
+ 	/* The swipe opens the overview, following the finger; going on, the
+ 	 * cards shrink on and letting go there is the home screen. */
+ 	bool bottom_swipe_overview;
++	/* Swipes in from the left and right edges run these (Back, Forward),
++	 * except over the windows of the listed app ids (comma-separated),
++	 * which take the edges' touches themselves. */
++	char *left_swipe_command;
++	char *right_swipe_command;
++	char *side_swipe_ignore_app_ids;
+ 
+ 	struct wl_list link;     /* struct rcxml.touch_configs */
+ };
+diff --git a/include/input/side-swipe.h b/include/input/side-swipe.h
+new file mode 100644
+index 0000000..25ff2b2
+--- /dev/null
++++ b/include/input/side-swipe.h
+@@ -0,0 +1,82 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_SIDE_SWIPE_H
++#define LABWC_SIDE_SWIPE_H
++#include <stdbool.h>
++#include <stdint.h>
++#include <math.h>
++#include "input/bottom-swipe.h"
++
++/*
++ * A swipe in from the left or right edge of an output: Back and Forward. It
++ * starts within 20 logical pixels of the edge, is the compositor's once it has
++ * gone 24 pixels inwards more than up or down, and goes through when the finger
++ * lifts past a sixth of the output's width (at least 80 pixels) from where it
++ * landed. A bottom corner is the bottom swipe's.
++ */
++enum side_swipe_edge { SIDE_SWIPE_NONE, SIDE_SWIPE_LEFT, SIDE_SWIPE_RIGHT };
++struct side_swipe {
++	bool pending;
++	bool claimed;
++	enum side_swipe_edge edge;
++	double x, y;
++	uint32_t time;
++	struct bottom_swipe_box box;
++};
++
++static inline void
++side_swipe_begin(struct side_swipe *s, struct bottom_swipe_box box,
++		double x, double y, uint32_t time, bool left_allowed, bool right_allowed)
++{
++	*s = (struct side_swipe){ .x = x, .y = y, .time = time, .box = box };
++	if (box.width <= 0 || box.height <= 0 || y < box.y || y > box.y + box.height
++			|| y >= box.y + box.height - 20) {
++		return;
++	}
++	if (left_allowed && x >= box.x && x <= box.x + 20) {
++		s->edge = SIDE_SWIPE_LEFT;
++	} else if (right_allowed && x <= box.x + box.width && x >= box.x + box.width - 20) {
++		s->edge = SIDE_SWIPE_RIGHT;
++	}
++	s->pending = s->edge != SIDE_SWIPE_NONE;
++}
++
++/* How far the finger has gone inwards from where it landed. */
++static inline double
++side_swipe_inwards(const struct side_swipe *s, double x)
++{
++	return s->edge == SIDE_SWIPE_LEFT ? x - s->x : s->x - x;
++}
++
++static inline enum bottom_swipe_result
++side_swipe_motion(struct side_swipe *s, struct bottom_swipe_box box,
++		double x, double y, uint32_t time, bool allowed)
++{
++	if (!s->pending) {
++		return BOTTOM_PASS;
++	}
++	if (!allowed || box.x != s->box.x || box.y != s->box.y
++			|| box.width != s->box.width || box.height != s->box.height) {
++		s->pending = false;
++		return BOTTOM_CANCEL;
++	}
++	double inwards = side_swipe_inwards(s, x), dy = fabs(y - s->y);
++	if ((uint32_t)(time - s->time) > 1500 || inwards < -12 || (dy > 24 && dy >= inwards)) {
++		s->pending = false;
++		return BOTTOM_PASS;
++	}
++	if (inwards >= 24 && inwards > dy) {
++		s->pending = false;
++		s->claimed = true;
++		return BOTTOM_CLAIM;
++	}
++	return BOTTOM_WAIT;
++}
++
++/* Whether a claimed swipe goes through where the finger lifted. */
++static inline bool
++side_swipe_released(const struct side_swipe *s, double x)
++{
++	double needed = fmax(80, s->box.width / 6);
++	return s->claimed && side_swipe_inwards(s, x) >= needed;
++}
++#endif
+diff --git a/src/config/rcxml.c b/src/config/rcxml.c
+index 622f642..d750179 100644
+--- a/src/config/rcxml.c
++++ b/src/config/rcxml.c
+@@ -678,6 +678,12 @@ fill_touch(xmlNode *node)
+ 			xstrdup_replace(touch_config->bottom_swipe_ignore_namespace, content);
+ 		} else if (!strcasecmp(key, "bottomSwipeOverview")) {
+ 			set_bool(content, &touch_config->bottom_swipe_overview);
++		} else if (!strcasecmp(key, "leftSwipeCommand")) {
++			xstrdup_replace(touch_config->left_swipe_command, content);
++		} else if (!strcasecmp(key, "rightSwipeCommand")) {
++			xstrdup_replace(touch_config->right_swipe_command, content);
++		} else if (!strcasecmp(key, "sideSwipeIgnoreAppIds")) {
++			xstrdup_replace(touch_config->side_swipe_ignore_app_ids, content);
+ 		} else {
+ 			wlr_log(WLR_ERROR, "Unexpected data in touch parser: %s=\"%s\"",
+ 				key, content);
+@@ -2138,6 +2144,9 @@ rcxml_finish(void)
+ 		zfree(touch_config->output_name);
+ 		zfree(touch_config->bottom_swipe_command);
+ 		zfree(touch_config->bottom_swipe_ignore_namespace);
++		zfree(touch_config->left_swipe_command);
++		zfree(touch_config->right_swipe_command);
++		zfree(touch_config->side_swipe_ignore_app_ids);
+ 		zfree(touch_config);
+ 	}
+ 
+diff --git a/src/input/touch.c b/src/input/touch.c
+index 6f42262..53ca63a 100644
+--- a/src/input/touch.c
++++ b/src/input/touch.c
+@@ -26,6 +26,7 @@
+ #include "idle.h"
+ #include "input/keyboard.h"
+ #include "input/bottom-swipe.h"
++#include "input/side-swipe.h"
+ #include "input/osk.h"
+ #include "labwc.h"
+ #include "layers.h"
+@@ -46,6 +47,7 @@ struct touch_point {
+ 	struct wl_list link; /* seat.touch_points */
+ 	struct wlr_touch *device;
+ 	struct bottom_swipe swipe;
++	struct side_swipe side;
+ 	bool consumed;
+ 	bool mouse_deferred;
+ 	double start_x, start_y; /* device-normalized coordinates for mouse replay */
+@@ -498,6 +500,64 @@ handle_bottom_swipe_motion(struct seat *seat, struct touch_point *point,
+ 	return point->mouse_deferred;
+ }
+ 
++static struct touch_config_entry *
++side_swipe_config(struct wlr_touch *device)
++{
++	struct touch_config_entry *config = touch_find_config_for_device(device->base.name);
++	/* As the bottom swipe's: per-touchscreen entries do not erase the default. */
++	if (config && (config->left_swipe_command || config->right_swipe_command)) {
++		return config;
++	}
++	wl_list_for_each_reverse(config, &rc.touch_configs, link) {
++		if (!config->device_name && (config->left_swipe_command || config->right_swipe_command)) {
++			return config;
++		}
++	}
++	return NULL;
++}
++
++/* Whether the window under the touch takes the edges' touches itself. */
++static bool
++side_swipe_left_to_app(struct touch_config_entry *config, struct wlr_surface *surface)
++{
++	if (!config || !config->side_swipe_ignore_app_ids || !*config->side_swipe_ignore_app_ids
++			|| !surface) {
++		return false;
++	}
++	struct view *view = view_from_wlr_surface(surface);
++	const char *app_id = view ? view->app_id : NULL;
++	return app_id && *app_id && namespace_listed(config->side_swipe_ignore_app_ids, app_id);
++}
++
++static bool
++side_swipe_allowed(struct touch_config_entry *config)
++{
++	return config && !bottom_swipe_locked() && server.input_mode == LAB_INPUT_STATE_PASSTHROUGH;
++}
++
++static bool
++handle_side_swipe_motion(struct seat *seat, struct touch_point *point,
++		struct wlr_touch_motion_event *event)
++{
++	if (!point->side.pending) {
++		return false;
++	}
++	struct output *output;
++	struct bottom_swipe_box box = bottom_swipe_output(point->lx, point->ly, &output);
++	struct touch_config_entry *config = side_swipe_config(event->touch);
++	enum bottom_swipe_result result = side_swipe_motion(&point->side, box,
++		point->lx, point->ly, event->time_msec, side_swipe_allowed(config));
++	if (result == BOTTOM_CLAIM || result == BOTTOM_CANCEL) {
++		/* The app sees no more of this touch; the command runs at the lift. */
++		cancel_touch_client(seat, point);
++		return true;
++	}
++	if (result == BOTTOM_PASS && !point->swipe.pending) {
++		flush_deferred_mouse(seat, point);
++	}
++	return point->mouse_deferred;
++}
++
+ static void
+ handle_touch_motion(struct wl_listener *listener, void *data)
+ {
+@@ -529,6 +589,9 @@ handle_touch_motion(struct wl_listener *listener, void *data)
+ 		if (handle_bottom_swipe_motion(seat, touch_point, event)) {
+ 			return;
+ 		}
++		if (handle_side_swipe_motion(seat, touch_point, event)) {
++			return;
++		}
+ 		if (touch_point->surface) {
+ 			double sx = lx - touch_point->x_offset;
+ 			double sy = ly - touch_point->y_offset;
+@@ -623,6 +686,13 @@ handle_touch_down(struct wl_listener *listener, void *data)
+ 	struct touch_config_entry *config = bottom_swipe_config(event->touch);
+ 	bottom_swipe_begin(&touch_point->swipe, box, lx, ly, event->time_msec,
+ 		touch_point_count == 1 && bottom_swipe_allowed(config, output));
++	struct touch_config_entry *side_config = side_swipe_config(event->touch);
++	bool side = touch_point_count == 1 && !touch_point->swipe.pending
++		&& side_swipe_allowed(side_config)
++		&& !side_swipe_left_to_app(side_config, touch_point->surface);
++	side_swipe_begin(&touch_point->side, box, lx, ly, event->time_msec,
++		side && side_config->left_swipe_command && *side_config->left_swipe_command,
++		side && side_config->right_swipe_command && *side_config->right_swipe_command);
+ 
+ 	if (touch_point->surface) {
+ 		seat_pointer_end_grab(seat, touch_point->surface);
+@@ -643,7 +713,7 @@ handle_touch_down(struct wl_listener *listener, void *data)
+ 		osk_report_press(seat, touch_point->surface, lx, ly, event->time_msec);
+ 		wlr_seat_touch_notify_down(seat->wlr_seat, touch_point->surface,
+ 			event->time_msec, event->touch_id, lx - x_offset, ly - y_offset);
+-	} else if (touch_point->swipe.pending) {
++	} else if (touch_point->swipe.pending || touch_point->side.pending) {
+ 		touch_point->mouse_deferred = true;
+ 	} else {
+ 		if (touch_point_count == 1) {
+@@ -678,6 +748,15 @@ handle_touch_up(struct wl_listener *listener, void *data)
+ 		if (touch_point->swipe.pending && bottom_swipe_locked()) {
+ 			cancel_touch_client(seat, touch_point);
+ 		}
++		if (side_swipe_released(&touch_point->side, touch_point->lx)) {
++			struct touch_config_entry *side_config = side_swipe_config(touch_point->device);
++			const char *command = !side_config ? NULL
++				: touch_point->side.edge == SIDE_SWIPE_LEFT ? side_config->left_swipe_command
++				: side_config->right_swipe_command;
++			if (command && *command && side_swipe_allowed(side_config)) {
++				spawn_async_no_shell(command);
++			}
++		}
+ 		if (!touch_point->consumed && touch_point->surface) {
+ 			osk_report_release(touch_point->lx, touch_point->ly, event->time_msec);
+ 			wlr_seat_touch_notify_up(seat->wlr_seat, event->time_msec, event->touch_id);

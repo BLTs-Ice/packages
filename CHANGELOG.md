@@ -12,6 +12,27 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### ladybird 2026.12.13-1 (new)
+
+- Ladybird, the independent web browser, for the tablets: OrchardLinux/ladybird's
+  `orchard` branch with touch input (pan, flick, tap, long-press selection,
+  pinch), the on-screen keyboard for web forms and the desktop's colors.
+  Animations run smoothly at the display's refresh rate. Painting on the GPU is
+  off by default (`ladybird --force-enable-features=gpu_painting`). The
+  browser installs under `/opt/ladybird`, like Ladybird's own Linux packages,
+  so its command and launcher start it (brkosebay).
+
+### ladybird-dev (new, [orchard-edge])
+
+- Ladybird built from the newest state of its `orchard` branch, within about
+  20 minutes of each change. Installing it swaps `ladybird` out; installing
+  `ladybird` swaps it back.
+
+### labwc 0.20.2-26
+
+- A swipe in from the left screen edge goes back, from the right edge forward,
+  in every app that draws no transition of its own.
+
 ## 2026-12-13
 
 ### wlroots0.20 1:0.20.2-7

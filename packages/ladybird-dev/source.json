@@ -1,0 +1,10 @@
+{
+  "twin": "ladybird",
+  "repository": "OrchardLinux/ladybird",
+  "branch": "orchard",
+  "version": "2026.12.13",
+  "revision": 99410,
+  "commit": "3dc7dfc011e293dbaa1227910f107021c125dff2",
+  "url": "https://github.com/OrchardLinux/ladybird/archive/3dc7dfc011e293dbaa1227910f107021c125dff2.tar.gz",
+  "sha256": "cf190f8f95a71ca2cd802dd28939610441488bebfddec179e4773a9600e27549"
+}

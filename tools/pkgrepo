@@ -93,7 +93,7 @@ ARCHES = BASES['arch']['arches']
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY', 'OrchardLinux/packages')
 # The sets below name packages; a -dev twin builds as its package does (settings_name).
 # Packages whose compile is long enough for a compiler cache to pay.
-CCACHE = {'mesa', 'qt6-declarative', 'wpewebkit'}
+CCACHE = {'ladybird', 'mesa', 'qt6-declarative', 'wpewebkit'}
 # Packages whose armv7h build compiles with the runner's own 64-bit clang and lld
 # (ci/build-package NATIVE_CLANG): on runners without 32-bit ARM, a 32-bit compiler
 # runs under emulation, and WebKit then takes longer than GitHub's six hours.
@@ -106,9 +106,10 @@ KEEP_BUILD = {'mesa'}
 # (aarch64) on the 4-core runners (2026-12-10); a stuck one fails at 150, not at
 # GitHub's 360.
 TIMEOUT = 90
-# QtQuick's armv7h build got through 2391 of 4068 steps in 150 min (2026-12-11),
+# Ladybird builds its own libraries (Skia, ANGLE, FFmpeg, ICU) before itself; a cold build took about an hour on
+# a 10-core machine (2026-12-11). QtQuick's armv7h build got through 2391 of 4068 steps in 150 min (2026-12-11),
 # most of it compiling QML caches: it gets nearly all of GitHub's 360.
-TIMEOUTS = {'qt6-declarative': 330, 'wpewebkit': 150}
+TIMEOUTS = {'ladybird': 330, 'qt6-declarative': 330, 'wpewebkit': 150}
 ORCHARD = 'OrchardLinux/orchard'
 # The published pacman repositories: every package is [orchard]'s, the -dev twins [orchard-edge]'s.
 EDGE = 'orchard-edge'
@@ -1081,7 +1082,7 @@ def selected_twins(repository=None, package=None):
 
 
 TWIN_HEADER = """# Written by tools/pkgrepo twins from ../../{release}/arch/PKGBUILD: change
-# that recipe, not this one. {name} is {release} built from the main branch of
+# that recipe, not this one. {name} is {release} built from the {branch} branch of
 # {repository} ([orchard-edge]): it provides {release} at its version and
 # conflicts with it, so installing it swaps {release} out, and installing
 # {release} again swaps it back. tools/pkgrepo edge moves the commit.
@@ -1106,7 +1107,8 @@ def twin_files(name, pkgrel):
     text = text.replace(released['sha256'], source['sha256'])
     # Twins never replace: nothing moves to one by itself (mesa's replaces its old name, mesa-orchard).
     text = re.sub(r'^replaces(_[a-z0-9]+)?=\(.*?\)\n', '', text, flags=re.M | re.S)
-    text = TWIN_HEADER.format(name=name, release=release, repository=source['repository']) + text
+    text = TWIN_HEADER.format(name=name, release=release, repository=source['repository'],
+                              branch=source.get('branch', 'main')) + text
     # After the recipe's own lists, so that they add to them.
     # At the package's epoch where it has one (mesa's 1:, which what depends on mesa compares against).
     epoch = '${epoch}:' if re.search(r'^epoch=', text, re.M) else ''
@@ -1156,7 +1158,7 @@ def commit_count(repository, commit):
 
 
 def edge_follow(names_):
-    """Move the twins NAMES to their source's newest main commit: the moved names."""
+    """Move the twins NAMES to the newest commit of the branch they follow: the moved names."""
     moved = []
     for name in names_:
         source = pin(name)
@@ -1186,7 +1188,7 @@ def edge_follow(names_):
 
 
 def edge(args):
-    """The -dev twins to their source's newest main commit."""
+    """The -dev twins to the newest commit of the branch they follow."""
     edge_follow(selected_twins(args.repository, args.package))
     check()
 

@@ -829,7 +829,7 @@ class KeptKernels(unittest.TestCase):
 
 class Edge(unittest.TestCase):
     """[orchard-edge]: the -dev twins, built from their source's main."""
-    TWINS = ['mesa-dev', 'omacam-dev', 'omactivity-dev', 'omarchy-a-dev', 'omaweb-dev']
+    TWINS = ['ladybird-dev', 'mesa-dev', 'omacam-dev', 'omactivity-dev', 'omarchy-a-dev', 'omaweb-dev']
 
     def test_the_twins_are_orchard_edges_and_nothing_else_is(self):
         self.assertEqual(pkgrepo.twins(), self.TWINS)
