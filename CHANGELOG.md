@@ -12,6 +12,13 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+## 2026-12-13
+
+### mesa-dev 1:27.0.0.15.233644.g73b2de93959-1 (new)
+
+- Tablets on the edge channel get Mesa from its main branch within minutes
+  of a merge, like Omarchy A and the apps; stable keeps Mesa's releases.
+
 ## 2026-12-12
 
 ### qt6-declarative 6.12.1-2 (new in this repository)

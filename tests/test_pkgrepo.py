@@ -829,7 +829,7 @@ class KeptKernels(unittest.TestCase):
 
 class Edge(unittest.TestCase):
     """[orchard-edge]: the -dev twins, built from their source's main."""
-    TWINS = ['omacam-dev', 'omactivity-dev', 'omarchy-a-dev', 'omaweb-dev']
+    TWINS = ['mesa-dev', 'omacam-dev', 'omactivity-dev', 'omarchy-a-dev', 'omaweb-dev']
 
     def test_the_twins_are_orchard_edges_and_nothing_else_is(self):
         self.assertEqual(pkgrepo.twins(), self.TWINS)
@@ -846,12 +846,43 @@ class Edge(unittest.TestCase):
         for name in self.TWINS:
             release = pkgrepo.pin(name)['twin']
             text = pkgrepo.recipe(name)['text']
-            self.assertIn(f'provides+=("{release}=${{pkgver}}")', text)
+            epoch = '${epoch}:' if ':' in pkgrepo.recipe(release)['version'] else ''
+            self.assertIn(f'provides+=("{release}={epoch}${{pkgver}}")', text)
             self.assertIn(f'conflicts+=({release})', text)
             self.assertNotIn('replaces', text)
             self.assertEqual(pkgrepo.recipe(name)['arch'], pkgrepo.recipe(release)['arch'])
             self.assertIn(release, pkgrepo.relations(name, 'aarch64')[1])
             self.assertEqual(pkgrepo.recipe(name)['pkgver'], pkgrepo.tracked_pkgver(pkgrepo.pin(name)))
+
+    def test_mesa_dev_builds_as_mesa_and_takes_its_place(self):
+        # mesa's build settings: compiler cache (its cache to start from), time limit, kept local build.
+        with mock.patch.dict(pkgrepo.TIMEOUTS, {'mesa': 123}):
+            builds = json.loads(Plan.plan(None, {})['all'])['include']
+        twin = [b for b in builds if b['package'] == 'mesa-dev']
+        self.assertEqual({b['arch'] for b in twin}, {'aarch64', 'armv7h'})
+        for build in twin:
+            self.assertEqual((build['ccache'], build['ccache_from'], build['timeout']), (True, 'mesa', 123))
+        output = io.StringIO()
+        with mock.patch('sys.stdout', output):
+            pkgrepo.traits(SimpleNamespace(name='mesa-dev'))
+        self.assertEqual(json.loads(output.getvalue()), {'ccache': True, 'keep_build': True})
+        with mock.patch.dict('os.environ', {'ORCHARD_PACKAGE_SOURCE': f'mesa-dev={ROOT}'}):
+            self.assertEqual(pkgrepo.source_trees(), {'mesa-dev': ROOT})
+        # Everything mesa provides and conflicts with, on each architecture, and mesa itself at its epoch.
+        text = pkgrepo.recipe('mesa-dev')['text']
+        self.assertIn('provides+=("mesa=${epoch}:${pkgver}")', text)
+        self.assertTrue(pkgrepo.recipe('mesa-dev')['version'].startswith('1:'))
+        for arch in ('aarch64', 'armv7h'):
+            provided = pkgrepo.relations('mesa-dev', arch)[1]
+            self.assertLessEqual(pkgrepo.relations('mesa', arch)[1] - {'mesa'}, provided)
+            self.assertIn('mesa', provided)
+        for key in ('conflicts', 'conflicts_aarch64'):
+            body = re.search(rf'^{key}=\((.*?)\)', pkgrepo.recipe('mesa')['text'], re.M).group(1)
+            self.assertIn(f'\n{key}=({body})\n', text)
+        self.assertIn('conflicts+=(mesa)', text)
+        # Its build takes the files mesa's does (gpu-probe.c beside the recipe).
+        self.assertEqual(pkgrepo.current_twin_files('mesa-dev')['gpu-probe.c'],
+                         (ROOT / 'packages/mesa/gpu-probe.c').read_text())
 
     def test_plan_builds_twins_for_orchard_edge(self):
         published = Plan.everything(None)

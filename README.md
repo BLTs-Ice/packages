@@ -42,7 +42,7 @@ built for both.
 
 ### The edge repository
 
-`[orchard-edge]` holds only the **-dev twins**: our own apps built from their
+`[orchard-edge]` holds only the **-dev twins**: our own apps and Mesa built from their
 source's `main` instead of its releases, as upstream Omarchy's edge channel
 has `omarchy-dev`. Each follows its main within about 20 minutes.
 
@@ -52,6 +52,7 @@ has `omarchy-dev`. Each follows its main within about 20 minutes.
 | `omaweb-dev` | `main` of [OrchardLinux/omaweb](https://github.com/OrchardLinux/omaweb) | `omaweb` |
 | `omacam-dev` | `main` of [OrchardLinux/camera](https://github.com/OrchardLinux/camera) | `omacam` |
 | `omactivity-dev` | `main` of [OrchardLinux/omactivity](https://github.com/OrchardLinux/omactivity) | `omactivity` |
+| `mesa-dev` | `main` of [OrchardLinux/mesa](https://github.com/OrchardLinux/mesa) | `mesa` |
 
 Each is built for every architecture its package is (aarch64 and armv7h). A
 twin **provides** its package at its own version and **conflicts** with it, so
@@ -61,7 +62,10 @@ back. Twins never `replace` anything: a tablet only gets one by asking for it.
 Its version is the source's newest release, the commit's number on `main`
 and its hash (`0.4.10.1191.gfa0637d0d5b`), so every new commit is an update.
 The dev kernel packages (`linux-orchard-dev-*`) stay in `[orchard]`: every
-channel uses them. Mesa and the other heavy builds have no twin.
+channel uses them. `mesa-dev` builds as `mesa` does (compiler cache, time
+limit, kept local build), keeps its epoch (`1:`) and provides and conflicts
+with everything `mesa` does (`mesa-libgl`, `opengl-driver`, `vulkan-driver`,
+`mesa-orchard`, `vulkan-powervr-orchard`). The other heavy builds have no twin.
 
 Packages that replace an Arch package keep Arch's name and carry epoch 1. pacman
 takes a package from the first repository that lists it, so with `[orchard]`
@@ -134,10 +138,10 @@ Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$a
 ```
 
 ```sh
-pacman -Sy omarchy-a-dev omaweb-dev omacam-dev omactivity-dev   # answer yes to removing each release package
+pacman -Sy omarchy-a-dev omaweb-dev omacam-dev omactivity-dev mesa-dev   # answer yes to removing each release package
 ```
 
-Back to releases: `pacman -S omarchy-a omaweb omacam omactivity`, then remove
+Back to releases: `pacman -S omarchy-a omaweb omacam omactivity mesa`, then remove
 the `[orchard-edge]` entry. It is signed like `[orchard]` (the same key, once
 it exists: docs/signing.md).
 
@@ -237,7 +241,8 @@ the index. Dev kernel packages are not kept.
 twin of (`"twin"`), the source repository and the branch it follows
 (`"branch": "main"`), and pins a commit of it. Its recipe is NAME's, with the
 twin's name, commit, version and archive checksum and the provides and
-conflicts added, and is written by `tools/pkgrepo twins`: change NAME's
+conflicts added (the provide at NAME's epoch, if it has one; NAME's
+`replaces` left out), and is written by `tools/pkgrepo twins`: change NAME's
 recipe, run that, and the twin follows (with its `pkgrel` raised);
 `tools/pkgrepo check` refuses a twin that differs. `tools/pkgrepo edge` moves
 the twins to their source's newest main commit; `bump` runs it, so *Follow
