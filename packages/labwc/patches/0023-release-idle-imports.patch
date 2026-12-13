@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Chris Durham <47431093+cDurham@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 14:54:45 -0700
+Subject: [PATCH] output: release the renderer's imports of buffers not drawn for 5 s
+
+wlroots keeps every client buffer it has drawn imported until the client
+destroys it, so labwc's GPU context maps the buffers of minimised and
+covered windows too, and the GPU driver cannot move them out of RAM.
+
+After a frame is committed, a timer releases the imports that were not
+drawn for 5 s (wlr_gles2_renderer_release_idle_buffers(), from Orchard's
+wlroots). It runs again only while imports are still held, so an idle
+screen wakes nothing. LABWC_RELEASE_IDLE_IMPORTS_MS sets the time; 0
+turns it off.
+
+Assisted-by: LLM
+---
+ src/common/scene-helpers.c | 57 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/src/common/scene-helpers.c b/src/common/scene-helpers.c
+index e9c80bb9..f3c4b7a1 100644
+--- a/src/common/scene-helpers.c
++++ b/src/common/scene-helpers.c
+@@ -2,13 +2,69 @@
+ 
+ #include "common/scene-helpers.h"
+ #include <assert.h>
++#include <stdlib.h>
++#include <wlr/config.h>
++#if WLR_HAS_GLES2_RENDERER
++#include <wlr/render/gles2.h>
++#endif
+ #include <wlr/types/wlr_output.h>
+ #include <wlr/types/wlr_scene.h>
+ #include <wlr/util/log.h>
+ #include "common/mem.h"
++#include "labwc.h"
+ #include "magnifier.h"
+ #include "output.h"
+ 
++/*
++ * The renderer keeps every client buffer it has drawn imported until the
++ * client destroys it, so the GPU driver maps a hidden window's buffers for
++ * labwc too and cannot move them out of memory. The imports that were not
++ * drawn for a while are released here; one comes back when its buffer is
++ * drawn again. The timer runs only while imports are held: an idle screen
++ * wakes nothing. LABWC_RELEASE_IDLE_IMPORTS_MS sets the time (0: never).
++ */
++#if WLR_HAS_GLES2_RENDERER
++static struct wl_event_source *idle_imports_timer;
++static bool idle_imports_armed;
++static int idle_imports_msec = -1;
++
++static int
++handle_idle_imports_timer(void *data)
++{
++	idle_imports_armed = false;
++	if (wlr_renderer_is_gles2(server.renderer)
++			&& wlr_gles2_renderer_release_idle_buffers(server.renderer,
++				idle_imports_msec) > 0) {
++		idle_imports_armed = true;
++		wl_event_source_timer_update(idle_imports_timer, idle_imports_msec);
++	}
++	return 0;
++}
++
++static void
++release_idle_imports_later(void)
++{
++	if (idle_imports_msec < 0) {
++		const char *env = getenv("LABWC_RELEASE_IDLE_IMPORTS_MS");
++		idle_imports_msec = env ? atoi(env) : 5000;
++	}
++	if (idle_imports_msec <= 0 || idle_imports_armed) {
++		return;
++	}
++	if (!idle_imports_timer) {
++		idle_imports_timer = wl_event_loop_add_timer(server.wl_event_loop,
++			handle_idle_imports_timer, NULL);
++	}
++	idle_imports_armed = true;
++	wl_event_source_timer_update(idle_imports_timer, idle_imports_msec);
++}
++#else
++static void
++release_idle_imports_later(void)
++{
++}
++#endif
++
+ struct wlr_surface *
+ lab_wlr_surface_from_node(struct wlr_scene_node *node)
+ {
+@@ -142,6 +198,7 @@ lab_wlr_scene_output_commit(struct wlr_scene_output *scene_output,
+ 		committed = wlr_output_commit_state(wlr_output, state);
+ 	}
+ 	if (committed) {
++		release_idle_imports_later();
+ 		if (state == &output->pending) {
+ 			wlr_output_state_finish(&output->pending);
+ 			wlr_output_state_init(&output->pending);

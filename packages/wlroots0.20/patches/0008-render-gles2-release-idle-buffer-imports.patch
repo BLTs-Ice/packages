@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Chris Durham <47431093+cDurham@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 14:54:45 -0700
+Subject: [PATCH] render/gles2: release the imports of idle buffers
+
+The renderer keeps an EGLImage and a texture for every DMA-BUF it has
+drawn until the buffer itself is destroyed. A client keeps its buffers for
+as long as its window exists, so the compositor's GPU context maps every
+window's buffers, hidden ones included. A driver that can move idle GPU
+memory out of RAM cannot do it for them, or brings all of them back with
+the compositor's next frame.
+
+Add wlr_gles2_renderer_release_idle_buffers(): it deletes the image,
+texture, renderbuffer and framebuffer of each buffer that was neither
+drawn nor drawn to for the given time. The cache entry stays, and the
+import is made again when the buffer is next used. Shared-memory buffers
+sampled in place are left alone.
+
+The compositor decides when to call it.
+
+Assisted-by: LLM
+---
+ include/render/gles2.h     |  6 +++++
+ include/wlr/render/gles2.h |  9 +++++++
+ render/gles2/pass.c        |  4 +++
+ render/gles2/renderer.c    | 64 +++++++++++++++++++++++++++++++++++++++++++++-
+ render/gles2/texture.c     | 30 ++++++++++++++++++++++
+ 5 files changed, 112 insertions(+), 1 deletion(-)
+
+diff --git a/include/render/gles2.h b/include/render/gles2.h
+index 7d64786..7be1a00 100644
+--- a/include/render/gles2.h
++++ b/include/render/gles2.h
+@@ -114,6 +114,10 @@ struct wlr_gles2_buffer {
+ 	GLuint fbo;
+ 	GLuint tex;
+ 
++	// When it was last drawn or drawn to. An idle import is released
++	// (image is EGL_NO_IMAGE_KHR) and comes back on the next use.
++	int64_t used_msec;
++
+ 	// A shared-memory buffer's pages as a DMA-BUF, owned here
+ 	bool has_udmabuf;
+ 	int udmabuf_fd;
+@@ -159,6 +163,8 @@ void get_gles2_shm_formats(const struct wlr_gles2_renderer *renderer,
+ 	struct wlr_drm_format_set *out);
+ 
+ GLuint gles2_buffer_get_fbo(struct wlr_gles2_buffer *buffer);
++bool gles2_buffer_use(struct wlr_gles2_buffer *buffer);
++bool gles2_texture_use(struct wlr_gles2_texture *texture);
+ 
+ struct wlr_gles2_renderer *gles2_get_renderer(
+ 	struct wlr_renderer *wlr_renderer);
+diff --git a/include/wlr/render/gles2.h b/include/wlr/render/gles2.h
+index 454e7eb..8529a3d 100644
+--- a/include/wlr/render/gles2.h
++++ b/include/wlr/render/gles2.h
+@@ -48,4 +48,13 @@ bool wlr_texture_is_gles2(struct wlr_texture *texture);
+ void wlr_gles2_texture_get_attribs(struct wlr_texture *texture,
+ 	struct wlr_gles2_texture_attribs *attribs);
+ 
++/**
++ * Release the renderer's imports of the DMA-BUFs it has neither drawn nor
++ * drawn to for idle_msec, so that the GPU driver no longer maps them for the
++ * compositor. An import comes back when its buffer is next used. Returns the
++ * number of imports still held.
++ */
++size_t wlr_gles2_renderer_release_idle_buffers(struct wlr_renderer *renderer,
++	int64_t idle_msec);
++
+ #endif
+diff --git a/render/gles2/pass.c b/render/gles2/pass.c
+index a70ea13..f2e8737 100644
+--- a/render/gles2/pass.c
++++ b/render/gles2/pass.c
+@@ -170,6 +170,10 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 	struct wlr_gles2_renderer *renderer = pass->buffer->renderer;
+ 	struct wlr_gles2_texture *texture = gles2_get_texture(options->texture);
+ 
++	if (!gles2_texture_use(texture)) {
++		return;
++	}
++
+ 	struct wlr_gles2_tex_shader *shader = NULL;
+ 
+ 	switch (texture->target) {
+diff --git a/render/gles2/renderer.c b/render/gles2/renderer.c
+index 07d083a..e5740f1 100644
+--- a/render/gles2/renderer.c
++++ b/render/gles2/renderer.c
+@@ -89,7 +89,68 @@ static const struct wlr_addon_interface buffer_addon_impl = {
+ 	.destroy = handle_buffer_destroy,
+ };
+ 
++static int64_t now_msec(void) {
++	struct timespec now;
++	clock_gettime(CLOCK_MONOTONIC, &now);
++	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
++}
++
++/* Marks the buffer used, and imports it again if its import was released. */
++bool gles2_buffer_use(struct wlr_gles2_buffer *buffer) {
++	buffer->used_msec = now_msec();
++	if (buffer->image != EGL_NO_IMAGE_KHR) {
++		return true;
++	}
++	struct wlr_dmabuf_attributes dmabuf = {0};
++	if (!wlr_buffer_get_dmabuf(buffer->buffer, &dmabuf)) {
++		return false;
++	}
++	buffer->image = wlr_egl_create_image_from_dmabuf(buffer->renderer->egl,
++		&dmabuf, &buffer->external_only);
++	return buffer->image != EGL_NO_IMAGE_KHR;
++}
++
++size_t wlr_gles2_renderer_release_idle_buffers(struct wlr_renderer *wlr_renderer,
++		int64_t idle_msec) {
++	struct wlr_gles2_renderer *renderer = gles2_get_renderer(wlr_renderer);
++	int64_t now = now_msec();
++	size_t held = 0;
++
++	struct wlr_egl_context prev_ctx;
++	if (!wlr_egl_make_current(renderer->egl, &prev_ctx)) {
++		return 0;
++	}
++	push_gles2_debug(renderer);
++
++	struct wlr_gles2_buffer *buffer;
++	wl_list_for_each(buffer, &renderer->buffers, link) {
++		/* A shared-memory buffer's import is no GPU memory of its client's. */
++		if (buffer->has_udmabuf || buffer->image == EGL_NO_IMAGE_KHR) {
++			continue;
++		}
++		if (now - buffer->used_msec < idle_msec) {
++			held++;
++			continue;
++		}
++		glDeleteFramebuffers(1, &buffer->fbo);
++		glDeleteRenderbuffers(1, &buffer->rbo);
++		glDeleteTextures(1, &buffer->tex);
++		buffer->fbo = buffer->rbo = buffer->tex = 0;
++		wlr_egl_destroy_image(renderer->egl, buffer->image);
++		buffer->image = EGL_NO_IMAGE_KHR;
++	}
++	/* The driver frees what the deleted objects held once it has flushed. */
++	glFlush();
++
++	pop_gles2_debug(renderer);
++	wlr_egl_restore_context(&prev_ctx);
++	return held;
++}
++
+ GLuint gles2_buffer_get_fbo(struct wlr_gles2_buffer *buffer) {
++	if (!gles2_buffer_use(buffer)) {
++		return 0;
++	}
+ 	if (buffer->external_only) {
+ 		wlr_log(WLR_ERROR, "DMA-BUF format is external-only");
+ 		return 0;
+@@ -133,7 +194,7 @@ struct wlr_gles2_buffer *gles2_buffer_get_or_create(struct wlr_gles2_renderer *r
+ 		wlr_addon_find(&wlr_buffer->addons, renderer, &buffer_addon_impl);
+ 	if (addon) {
+ 		struct wlr_gles2_buffer *buffer = wl_container_of(addon, buffer, addon);
+-		return buffer;
++		return gles2_buffer_use(buffer) ? buffer : NULL;
+ 	}
+ 
+ 	struct wlr_gles2_buffer *buffer = calloc(1, sizeof(*buffer));
+@@ -143,6 +204,7 @@ struct wlr_gles2_buffer *gles2_buffer_get_or_create(struct wlr_gles2_renderer *r
+ 	}
+ 	buffer->buffer = wlr_buffer;
+ 	buffer->renderer = renderer;
++	buffer->used_msec = now_msec();
+ 
+ 	struct wlr_dmabuf_attributes dmabuf = {0};
+ 	if (!wlr_buffer_get_dmabuf(wlr_buffer, &dmabuf)) {
+diff --git a/render/gles2/texture.c b/render/gles2/texture.c
+index 9666e98..47ec91b 100644
+--- a/render/gles2/texture.c
++++ b/render/gles2/texture.c
+@@ -375,6 +375,31 @@ static struct wlr_texture *gles2_texture_from_pixels(
+ 	return &texture->wlr_texture;
+ }
+ 
++/*
++ * Before a buffer's texture is sampled, in the renderer's context: marks the
++ * buffer used and brings back an import released while it was idle.
++ */
++bool gles2_texture_use(struct wlr_gles2_texture *texture) {
++	struct wlr_gles2_buffer *buffer = texture->buffer;
++	if (!buffer) {
++		return true;
++	}
++	if (!gles2_buffer_use(buffer)) {
++		return false;
++	}
++	if (!buffer->tex) {
++		glGenTextures(1, &buffer->tex);
++		glBindTexture(texture->target, buffer->tex);
++		glTexParameteri(texture->target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(texture->target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		texture->renderer->procs.glEGLImageTargetTexture2DOES(texture->target,
++			buffer->image);
++		glBindTexture(texture->target, 0);
++	}
++	texture->tex = buffer->tex;
++	return true;
++}
++
+ static struct wlr_texture *gles2_texture_from_dmabuf(
+ 		struct wlr_gles2_renderer *renderer, struct wlr_buffer *wlr_buffer,
+ 		struct wlr_dmabuf_attributes *attribs) {
+@@ -464,6 +489,11 @@ struct wlr_texture *gles2_texture_from_buffer(struct wlr_renderer *wlr_renderer,
+ void wlr_gles2_texture_get_attribs(struct wlr_texture *wlr_texture,
+ 		struct wlr_gles2_texture_attribs *attribs) {
+ 	struct wlr_gles2_texture *texture = gles2_get_texture(wlr_texture);
++	struct wlr_egl_context prev_ctx;
++	if (wlr_egl_make_current(texture->renderer->egl, &prev_ctx)) {
++		gles2_texture_use(texture);
++		wlr_egl_restore_context(&prev_ctx);
++	}
+ 	*attribs = (struct wlr_gles2_texture_attribs){
+ 		.target = texture->target,
+ 		.tex = texture->tex,

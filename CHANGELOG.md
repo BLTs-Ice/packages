@@ -12,6 +12,17 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### labwc 1:0.20.2-27, wlroots0.20 1:0.20.2-8
+
+- The compositor lets go of the window buffers of apps that are covered or
+  minimised, 5 seconds after it last drew them. While the screen is busy the
+  kernel could not swap those buffers out before; now it can when memory
+  runs low. On an iPad mini 2 with two apps open behind a third, under
+  memory pressure, about 90 MB less GPU memory stays in RAM and about 45 MB
+  more RAM is free. A window's buffers come back when it is shown again.
+  It needs a kernel that swaps out shared GPU buffers (the dev kernels
+  since 2026-12-12); with an older one nothing changes (Chris Durham).
+
 ### ladybird 2026.12.13-1 (new)
 
 - Ladybird, the independent web browser, for the tablets: OrchardLinux/ladybird's

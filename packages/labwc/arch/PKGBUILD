@@ -20,7 +20,7 @@ pkgname=labwc
 _commit=97f28877a343e062f3178d201f0248cd9c2610cf
 epoch=1
 pkgver=0.20.2
-pkgrel=26
+pkgrel=27
 pkgdesc='stacking wayland compositor with look and feel from openbox, with OrchardLinux tablet patches'
 url="https://github.com/labwc/labwc"
 arch=('aarch64' 'armv7h')
@@ -35,7 +35,7 @@ depends=(
   librsvg
   libsfdo
   libwlroots-0.20.so
-  'wlroots0.20>=1:0.20.2-2'  # text-input-v3 version 2 (0007)
+  'wlroots0.20>=1:0.20.2-8'  # text-input-v3 version 2 (0007), idle imports (0023)
   libxcb
   libxkbcommon
   libxml2
@@ -81,6 +81,7 @@ _patches=(
   0020-fullscreen-backdrop.patch
   0021-default-on-buffer-release-backdrop.patch
   0022-side-edge-swipe.patch
+  0023-release-idle-imports.patch
 )
 source=("labwc-${_commit}.tar.gz::https://codeload.github.com/labwc/labwc/tar.gz/${_commit}"
         "${_patches[@]}")
@@ -106,7 +107,8 @@ sha256sums=('022676dbcbf6b6206b97d7bac8a339c8a0203e3e99693107c15b5a6183e4b0ea'
             '1e44075ca9a58fb8e7328c394846c514c2224e90761294a76535dcd1f6732951'
             'b8d4cb1d4b4e01f25afe7dcd67c901af81e21223b4b53e6391e893688c0d438d'
             '69fa4089e1db2a713099a2ff7b287b84577ba6b39c34ae3111325baf74a68579'
-            '6279122f5559a6747ac5619b9e7f07440db740c94f553c5730a94d46f418f734')
+            '6279122f5559a6747ac5619b9e7f07440db740c94f553c5730a94d46f418f734'
+            '90ecb6e7f33e1751514c517330660a7b838c50ab715f4c171d811b1763db030e')
 
 prepare() {
   local patch
