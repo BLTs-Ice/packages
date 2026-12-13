@@ -14,6 +14,11 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## 2026-12-13
 
+### wlroots0.20 1:0.20.2-7
+
+- Windows no longer flash through to the wallpaper or the window below them
+  during animations (iPad 6).
+
 ### mesa-dev 1:27.0.0.15.233644.g73b2de93959-1 (new)
 
 - Tablets on the edge channel get Mesa from its main branch within minutes
