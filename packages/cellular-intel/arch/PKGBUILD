@@ -1,0 +1,62 @@
+# Userspace only. IOSM and the voice transport are kernel features. Provisioning
+# stays on the target. No firmware, subscriber data or desktop applications.
+pkgname=cellular-intel
+_commit=ba03023d5df22e41dd185e6026ffd1c270b5c6d9
+_phone=1a29dc297ee79cc05c8d60d320c97aed867dc3dd
+_imsd=c3b7d01d433b5aca7e50cc5468dc11cd5646c44c
+pkgver=0.r1797258671.gba03023d5df2
+pkgrel=1
+pkgdesc='Experimental Intel cellular service for iPhones with an XMM7480 modem'
+arch=(aarch64)
+url='https://github.com/BLTs-Ice/cellular'
+license=('GPL-3.0-only' 'GPL-2.0-or-later' 'Apache-2.0' 'MIT')
+depends=(abseil-cpp ca-certificates coreutils curl gcc-libs glibc iproute2 kmod
+         libpulse networkmanager opencore-amr openssl python systemd systemd-libs
+         webrtc-audio-processing-1)
+makedepends=(bzip2 file git gnupg pkgconf)
+checkdepends=(fakeroot)
+optdepends=('pipewire-pulse: PulseAudio-compatible session for voice calls')
+# Post-processing the binaries would break the installed integrity manifest.
+options=(!strip !debug !lto)
+source=("cellular-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz"
+        "phone-${_phone}.tar.gz::https://github.com/BLTs-Ice/phone/archive/${_phone}.tar.gz"
+        "imsd::git+https://forgejo.catcrafts.net/Catcrafts/imsd.git#commit=${_imsd}"
+        "vo-amrwbenc-0.1.3.tar.gz::https://deb.debian.org/debian/pool/main/v/vo-amrwbenc/vo-amrwbenc_0.1.3.orig.tar.gz"
+        "https://download.strongswan.org/STRONGSWAN-RELEASE-PGP-KEY"
+        "https://download.strongswan.org/strongswan-6.2.0.tar.bz2"
+        "strongswan.signature::https://download.strongswan.org/strongswan-6.2.0.tar.bz2.sig")
+noextract=('vo-amrwbenc-0.1.3.tar.gz' 'strongswan-6.2.0.tar.bz2' 'strongswan.signature'
+           'STRONGSWAN-RELEASE-PGP-KEY')
+sha256sums=('69b1ca34084c79e8bd42629ab7b92710b183216d9b9649e0868f1235955ceb33'
+            '5d9cea600415bd6c41aeb1ecdb399e8575413c3964c5f44592f4a331f04faebb'
+            'cdcd40dc57666871b4acfee2c0e8cd32d33dc492bdf3350de7dcb039077f9576'
+            '5652b391e0f0e296417b841b02987d3fd33e6c0af342c69542cbb016a71d9d4e'
+            '0f5f7d543a0447e8787e2835705d7b82a88eb8936e8a0bc69ff7cb0395ad004b'
+            'd67e527b9d5c4293e5f018e58736e2617f51a2c1761665ca1b6ff34cf3a0421c'
+            '70d3024076f0b430074742bf07af372770f23276da59ee4a03bd1c7c624b7f89')
+
+prepare() {
+  # The provider verifies all inputs again, including the strongSwan release
+  # signature against its pinned fingerprint in a private GnuPG directory.
+  mkdir -p inputs/ike
+  git -C imsd archive --format=tar "${_imsd}" > inputs/imsd.tar
+  cp vo-amrwbenc-0.1.3.tar.gz inputs/
+  cp STRONGSWAN-RELEASE-PGP-KEY strongswan-6.2.0.tar.bz2 inputs/ike/
+  cp strongswan.signature inputs/ike/strongswan-6.2.0.tar.bz2.sig
+  cmp "phone-${_phone}/LICENSE" "cellular-${_commit}/LICENSE.phone"
+}
+
+build() {
+  cd "cellular-${_commit}"
+  JOBS=4 tools/build "$srcdir/phone-${_phone}/voice" "$srcdir/inputs"
+}
+
+check() {
+  cd "cellular-${_commit}"
+  tools/check
+}
+
+package() {
+  cd "cellular-${_commit}"
+  tools/stage "$pkgdir"
+}

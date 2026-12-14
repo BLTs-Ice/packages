@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Check the installed package in a fresh container. No modem or SIM needed.
+set -euo pipefail
+
+cd /usr/lib/cellular
+sha256sum --quiet -c SHA256SUMS
+test -x /usr/bin/cellular
+test ! -L /usr/bin/cellular
+test ! -e /usr/local/bin/cellular
+test ! -L /usr/local/bin/cellular
+test -s /usr/share/licenses/cellular/LICENSE
+unit=/usr/lib/systemd/system/cellular.service
+grep -Fxq 'RuntimeDirectory=cellular' "$unit"
+grep -Fxq 'StateDirectory=cellular' "$unit"
+grep -Fxq 'StateDirectoryMode=0711' "$unit"
+test ! -e /usr/lib/systemd/system/d211-cellular.service
+for file in /etc/cellular/enabled /var/lib/cellular/activation-ticket.der \
+            /var/lib/cellular/firmware/ios/bbticket.der; do
+  test ! -e "$file"
+  test ! -L "$file"
+  grep -Fxq "ConditionPathExists=$file" "$unit"
+done
+link=/etc/systemd/system/multi-user.target.wants/cellular.service
+test ! -e "$link"
+test ! -L "$link"
+timeout -k 2 10 /usr/bin/cellular doctor | python3 -IBS -c '
+import json, sys
+report = json.load(sys.stdin)
+assert not report["enabled_marker"] and not report["control_socket"]
+assert report["service"] == {}'
+timeout -k 2 10 python3 -IBS d211ims/runtime.py --check
+timeout -k 2 10 out/voice/d211-ims-media --selftest
+timeout -k 2 10 python3 -IBS - <<'PY'
+import sys
+sys.path.insert(0, "/usr/lib/cellular")
+from d211ims import registration, epdg
+registration.load_library()
+epdg.vici_api()
+PY

@@ -25,6 +25,7 @@ packages are built for all four.
 | `wlroots0.20` | yes | yes | Arch's wlroots 0.20 with fast rotated software compositing and a GLES2 renderer that reads shared-memory buffers in place. Replaces Arch's `wlroots0.20`. |
 | `labwc` | yes | yes | Labwc with the tablet patches: touch input fixes, bottom-edge swipe, session transitions, the overview. Replaces Arch's `labwc`. |
 | `libqmi` | yes | yes | Arch's libqmi that also opens modems whose firmware lacks CTL Get Version Info (the iPhone 6's baseband), so ModemManager can use them. Replaces Arch's `libqmi`. |
+| `cellular-intel` | yes | - | [Experimental XMM7480 service](https://github.com/BLTs-Ice/cellular) for Intel A11 iPhones. Inactive on installation. Requires the IOSM transport and the phone's own signed modem files. Includes an offline diagnostic, `cellular doctor`. |
 | `wpewebkit` | yes | yes | WPE WebKit for Omaweb. Touch scrolling flicks as on a tablet: no speed limit, chained flicks build speed, a finger stops the glide. Skia skips filter work outside the damaged region on both architectures. The bindings generator handles 32-bit Perl on armv7h. The aarch64 build supports WebGPU through wgpu-native (off unless the browser switches it on). Follows WebKit's stable releases from wpewebkit.org, checked against their checksums and signatures. Replaces Arch's `wpewebkit`. |
 | `qt6-declarative` | yes | yes | Arch's Qt Quick with touch flicks as on a tablet in every Qt Quick app: no flick speed limit, a short coast after each flick, flicks in a row build speed, content dragged past an edge stretches and springs back. Touches and clicks that reach a window more than 0.5 s late (it hung) are dropped, not replayed. Qt's private classes keep their layout. Pinned to qt6-base's exact version (QtQuick uses Qt's private API) and follows Arch Linux ARM's qt6-base, checked against Qt's published checksum. Replaces Arch's `qt6-declarative`. |
 | `libva-v4l2-request` | yes | - | VA-API on orchard's hardware video decoders. |
@@ -281,7 +282,12 @@ for a push to the source or a dev build. A package with `"track"` in its
 `source.json` follows the releases of its source repository (`"track"` names the
 branch its first pin was taken from). Still pinned to a commit until their
 first release: Mesa (OrchardLinux/mesa has no release) and folio-touch
-(OrchardLinux/folio needs a version tag newer than 0.4.0).
+(OrchardLinux/folio needs a version tag newer than 0.4.0). The experimental
+`cellular-intel` recipe pins a source snapshot and its voice
+helpers separately. It ships no firmware, activation tickets or desktop apps.
+It provides `/usr/bin/cellular` and the disabled `cellular.service` unit.
+The service uses `/var/lib/cellular` for persistent state and `/run/cellular`
+for runtime files. This version supports the XMM7480 on Intel A11 iPhones.
 
 **orchard's kernels.** `linux-orchard-PLATFORM` has an Arch, an Alpine, a
 Debian and (64-bit platforms) a Fedora recipe that fetch an orchard release's
