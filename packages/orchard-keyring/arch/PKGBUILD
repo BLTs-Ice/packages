@@ -1,0 +1,29 @@
+# The key that signs [orchard] and [orchard-edge], for pacman's keyring, as
+# archlinuxarm-keyring carries Arch Linux ARM's: orchard.gpg (the public key),
+# orchard-trusted (its fingerprint, which pacman-key --populate signs locally
+# with pacman's own key) and orchard-revoked (fingerprints pacman must no
+# longer trust). The secret half is the secret ORCHARD_PACMAN_KEY, which only
+# CI holds; docs/signing.md says how to replace it. Nothing to fetch: the
+# files are here, so its version is this recipe's own (pkgver, raised when a
+# key is added or revoked).
+#
+# Built for each architecture rather than as `any`: the repository publishes
+# per architecture. omarchy-a depends on it, so every tablet has it before its
+# pacman.conf asks for signatures.
+
+pkgname=orchard-keyring
+pkgver=1
+pkgrel=1
+pkgdesc='The key that signs the Orchard package repositories'
+arch=('aarch64' 'armv7h')
+url='https://github.com/OrchardLinux/packages'
+license=('GPL-2.0-or-later')
+install=orchard-keyring.install
+source=('orchard.gpg' 'orchard-trusted' 'orchard-revoked')
+sha256sums=('69db71a8005e008ae83fc7efc0e58b891c1d2c2126218e2bd88d08750c2f2c80'
+            '8bbdf9fcb21f3ae5fc6869cc87974f54af19c559c0f83aa19dcad6626aad730e'
+            'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
+
+package() {
+  install -Dm644 -t "${pkgdir}/usr/share/pacman/keyrings" orchard.gpg orchard-trusted orchard-revoked
+}

@@ -12,6 +12,27 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### pacman repositories: signed
+
+- `[orchard]` and `[orchard-edge]` are signed now: every package and the
+  index carry a signature by the repository's key, published at
+  `…/releases/download/orchard-$arch` (`orchard-edge-$arch`), for
+  `SigLevel = Required DatabaseOptional`. The unsigned address every tablet
+  has used so far (`repo-$arch`, `repo-edge-$arch`) keeps getting every
+  package, so tablets that have not moved yet keep updating as before.
+
+### orchard-keyring 1-1 (new)
+
+- The key that signs the repositories, for pacman's keyring. Installing it
+  makes pacman trust their signatures, as `archlinuxarm-keyring` does for
+  Arch Linux ARM's.
+
+### omarchy-a 0.6.0-2, omarchy-a-dev 0.6.0.1399.g296109a2df7-2
+
+- Depend on `orchard-keyring`, so every tablet gets the repositories' key
+  with its next update, before Omarchy A moves its pacman.conf to the signed
+  repositories.
+
 ### omarchy-a 0.5.0-6, omarchy-a-dev
 
 - Brings the firmware of the 2020 iPad Pros' (A12Z) video decoder

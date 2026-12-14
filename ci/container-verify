@@ -5,6 +5,8 @@
 # After that every package of the repository installs and pacman finds
 # nothing wrong with the result. Last, the -dev twins of [orchard-edge] swap
 # out the packages they are twins of, as `omarchy-channel-set edge` does.
+# [orchard] is the signed copy (SigLevel = Required DatabaseOptional), trusted
+# through the key orchard-keyring installs from the unsigned release first.
 set -euo pipefail
 
 verify_armv7_omarchy_runtime() {
@@ -95,7 +97,25 @@ replaced=(labwc wlroots0.20 mesa)
 pacman-download -S --noconfirm --needed "${replaced[@]}"
 pacman -S --noconfirm --needed "${replaced[@]}"
 
+# A tablet installed before the repository was signed lists the unsigned
+# release (repo-ARCH, `Optional TrustAll`). It still updates from there, and
+# orchard-keyring, which omarchy-a depends on, adds the key to pacman's keyring
+# and signs it locally: then omarchy-a moves the tablet to the signed copy.
+cp /etc/pacman.conf /tmp/pacman.conf.plain
+sed -i "/^\[core\]/i [orchard]\nSigLevel = Optional TrustAll\nServer = $ORCHARD_SERVER_BASE/repo-$ORCHARD_ARCH\n" /etc/pacman.conf
+pacman -Sy --noconfirm orchard-keyring
+while IFS=: read -r fingerprint _; do
+  [[ -n $fingerprint && $fingerprint != '#'* ]] || continue
+  # f: valid, through the local signature of pacman's own key.
+  [[ $(gpg --homedir /etc/pacman.d/gnupg --list-keys --with-colons "$fingerprint" | awk -F: '$1 == "pub" { print $2 }') == f ]] \
+    || { echo "orchard-keyring did not add $fingerprint as a trusted key" >&2; exit 1; }
+done < /repo/packages/orchard-keyring/arch/orchard-trusted
+cp /tmp/pacman.conf.plain /etc/pacman.conf
+
+# Then the signed copy, which the keyring's key alone has to be enough for.
 bash /repo/ci/tablet-repos /etc/pacman.conf "$ORCHARD_ARCH" "$ORCHARD_SERVER_BASE" --trust --edge
+grep -qx "Server = $ORCHARD_SERVER_BASE/orchard-$ORCHARD_ARCH" /etc/pacman.conf \
+  || { echo "[orchard] has no signed copy to verify" >&2; exit 1; }
 pacman -Syu --noconfirm
 mapfile -t all < <(pacman -Slq orchard)
 (( ${#all[@]} ))

@@ -33,6 +33,10 @@
   pkgrepo twins                       write each -dev twin's recipe again from its package's recipe
   pkgrepo members [--base B] [--repository R]
                                       the packages a published repository holds, one per line
+  pkgrepo signed-plan [--resign] --assets FILE... --signed FILE...
+                                      what the signed copy of a release lacks: `sign FILE` for each
+                                      package to sign and upload, `delete FILE` for what is gone
+  pkgrepo signing-key                 the fingerprints orchard-keyring trusts, one per line
 
 Standard library only. Recipes are per base: packages/NAME/arch/PKGBUILD
 (Arch Linux ARM, pacman), packages/NAME/alpine/APKBUILD (Alpine, apk) and
@@ -70,6 +74,14 @@ stays satisfied. No replaces: nothing moves to a twin by itself. `edge` moves a
 twin to its source's newest main commit; `bump` runs it too. Its version is
 LASTRELEASE.COUNT.gSHA (tracked_pkgver): the source's newest release, the
 commit's number on main and its hash.
+
+Each pacman repository is published twice. repo-ARCH (repo-edge-ARCH) stays
+unsigned: the address every tablet's pacman.conf has named since the start,
+with `SigLevel = Optional TrustAll`, and pacman refuses a signature by a key
+it does not have even then. orchard-ARCH (orchard-edge-ARCH) is its signed
+copy: the same files and index, each with a signature by the key of
+orchard-keyring (packages/orchard-keyring/arch/orchard.gpg). omarchy-a moves a
+tablet's pacman.conf to the signed copy once orchard-keyring is installed.
 
 pkgrepo only edits recipes: makepkg and abuild build them without it.
 """
@@ -147,6 +159,40 @@ def tag(arch, base='arch', repository='orchard'):
 def rpm_tag(arch):
     """The release that holds a Fedora repository's packages."""
     return f'fedora-{arch}-rpms'
+
+
+def signed_tag(arch, repository='orchard'):
+    """The release of a pacman repository's signed copy: orchard-ARCH, orchard-edge-ARCH."""
+    return f'{repository}-{arch}'
+
+
+# The signed copy's note of the key that signed it: a copy signed with another key is signed again.
+SIGNED_BY = 'signed-by'
+KEYRING = PACKAGES / 'orchard-keyring' / 'arch'
+
+
+def signing_fingerprints():
+    """The fingerprints orchard-keyring trusts (orchard-trusted: FINGERPRINT:4: per line)."""
+    found = [line.split(':')[0] for line in (KEYRING / 'orchard-trusted').read_text().splitlines()
+             if line.strip() and not line.startswith('#')]
+    if not found or any(not re.fullmatch(r'[0-9A-F]{40}', f) for f in found):
+        fail('orchard-trusted must list full fingerprints')
+    return found
+
+
+def signed_plan(assets, signed, resign=False):
+    """What the signed copy of a release needs, from both releases' file names.
+
+    sign: each package file of the release that the copy lacks, or lacks the signature of (all of them
+    with RESIGN, the copy having been signed with another key). delete: what the copy has and the release
+    does not (with each file's signature, and the copy's note of its key, kept).
+    """
+    have = set(signed)
+    packages = sorted(a for a in assets if '.pkg.tar.' in a and not a.endswith('.sig'))
+    sign = [p for p in packages if resign or p not in have or p + '.sig' not in have]
+    keep = set(assets) | {a + '.sig' for a in assets} | {SIGNED_BY}
+    delete = sorted(a for a in have if a not in keep)
+    return sign, delete
 
 
 def server(arch, base='arch', repository='orchard'):
@@ -447,11 +493,22 @@ def relations(name, arch, base='arch'):
     """
     text = recipe(name, base)['text']
 
+    def arrays(key):
+        """The bodies of KEY=(...) and KEY+=(...), without comments: a ')' in a comment ends none."""
+        for start in re.finditer(rf'^{key}\+?=\(', text, re.M):
+            body = []
+            for line in text[start.end():].split('\n'):
+                line = re.sub(r'(^|\s)#.*', '', line)
+                if ')' in line:
+                    body.append(line[:line.index(')')])
+                    break
+                body.append(line)
+            yield '\n'.join(body)
+
     def words(keys):
         found = set()
         for key in keys:
-            for body in re.findall(rf'^{key}\+?=\((.*?)\)', text, re.M | re.S):
-                body = re.sub(r'#[^\n]*', '', body)
+            for body in arrays(key):
                 for quoted in re.findall(r"""'([^']*)'|"([^"]*)"|([^\s'"]+)""", body):
                     word = re.split(r'[<>=:]', next(part for part in quoted if part), maxsplit=1)[0]
                     if word and '$' not in word:
@@ -919,6 +976,14 @@ def prune(args):
             print(asset)
 
 
+def signed_plan_command(args):
+    sign, delete = signed_plan(args.assets, args.signed, args.resign)
+    for name in sign:
+        print('sign', name)
+    for name in delete:
+        print('delete', name)
+
+
 def dropped(args):
     """The packages an index names that have no recipe for its base any more: publish removes them."""
     index = Path(args.index)
@@ -1311,6 +1376,12 @@ def main():
     sub.add_argument('--base', choices=sorted(BASES), default='arch')
     sub.add_argument('--repository', choices=REPOSITORIES, default='orchard')
     sub.set_defaults(run=members)
+    sub = commands.add_parser('signed-plan')
+    sub.add_argument('--resign', action='store_true', help='the copy was signed with another key')
+    sub.add_argument('--assets', nargs='*', default=[])
+    sub.add_argument('--signed', nargs='*', default=[])
+    sub.set_defaults(run=signed_plan_command)
+    commands.add_parser('signing-key').set_defaults(run=lambda args: print('\n'.join(signing_fingerprints())))
     sub = commands.add_parser('edge')
     sub.add_argument('--repository')
     sub.add_argument('--package')

@@ -75,99 +75,100 @@ ORCHARD_RPM_KEY --repo OrchardLinux/packages`), export its public key
 raise every Fedora package's `pkgrel` so each is signed again. Systems need
 the new key before the next publish: a kernel package update brings it.
 
-## Arch Linux ARM (pacman)
+## Arch Linux ARM (pacman): signed
 
-The pacman repository is published unsigned today. This is what is left to
-do, in order. Step 1 is Henrik's alone: the primary key must never exist on a machine
-that runs CI or agents.
+Each pacman repository is published twice:
 
-## What is in place
+| Repository | Signed copy (`SigLevel = Required DatabaseOptional`) | Unsigned release (`SigLevel = Optional TrustAll`) |
+|---|---|---|
+| `[orchard]` | `orchard-ARCH` | `repo-ARCH` |
+| `[orchard-edge]` | `orchard-edge-ARCH` | `repo-edge-ARCH` |
 
-- `ci/publish` signs every package and the index when the secret
-  `ORCHARD_SIGNING_KEY` is set, and publishes the `.sig` files beside them.
-  With no secret it publishes unsigned. This path has not run yet.
-- The publish job is the only job that sees the secret. It runs for pushes to
-  `main` only, never for pull requests.
+The signed copy has the same package files and index as the unsigned
+release, and a detached signature beside each (`FILE.sig`, `orchard.db.sig`,
+`orchard.files.sig`), made with one ed25519 OpenPGP key:
 
-## 1. Create the key (offline, once)
+- Public half: `packages/orchard-keyring/arch/orchard.gpg`, fingerprint
+  `3487317EC3E52603C54B6743B2E8B9F67D52036B`
+  (`OrchardLinux packages <packages@orchardlinux.org>`, no expiry). The
+  package `orchard-keyring` installs it, its fingerprint (`orchard-trusted`)
+  and the revoked ones (`orchard-revoked`, empty) in
+  `/usr/share/pacman/keyrings/`, and runs `pacman-key --populate orchard`, as
+  `archlinuxarm-keyring` does for Arch Linux ARM's keys.
+- Secret half: the secret `ORCHARD_PACMAN_KEY` (armored, no passphrase), which
+  only CI holds: it was generated straight into the secret, in a container
+  that was then removed, and exists nowhere else. Only the publish job sees
+  it, and only for pushes to `main`.
 
-One primary key that only certifies, kept offline, and one signing subkey for
-CI. The primary key can replace the subkey at any time without tablets having
-to trust a new key.
+### Why two copies
 
-```sh
-export GNUPGHOME=$(mktemp -d)     # a scratch keyring; ideally on a machine that is offline
-NAME='OrchardLinux packages <ADDRESS>'      # choose the address
+pacman refuses a signature made by a key it does not have, even with
+`SigLevel = Optional TrustAll`: `pacman -Sy` stops with
+`key "…" is unknown` and `invalid or corrupted database (PGP signature)`.
+Every tablet installed before signing names `repo-ARCH` with that SigLevel
+and no key, so signing `repo-ARCH` itself would stop every such tablet's
+updates, including the one that would bring it the key. So `repo-ARCH` stays
+unsigned and keeps being published, and tablets move to the signed copy on
+their own:
 
-# Primary key: certify only, no expiry. No passphrase here; the backup below is encrypted.
-gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key "$NAME" ed25519 cert never
-FPR=$(gpg --list-keys --with-colons "$NAME" | awk -F: '$1 == "fpr" { print $10; exit }')
+1. omarchy-a depends on `orchard-keyring`. A tablet's next `pacman -Syu`,
+   still from the unsigned `repo-ARCH`, installs it, and its install script
+   adds the key to pacman's keyring and signs it locally.
+2. omarchy-a's package-install then (in the same update, once the key is in
+   the keyring) points `[orchard]` and `[orchard-edge]` at their signed copies
+   with `SigLevel = Required DatabaseOptional`. A new image has that from the
+   start, and the key from the same package.
 
-# Signing subkey for CI, two years.
-gpg --batch --pinentry-mode loopback --passphrase '' --quick-add-key "$FPR" ed25519 sign 2y
+A tablet that skipped any number of updates does the same on the update it
+finally runs: the unsigned release always has the newest packages.
 
-# Public key: goes into this repository and onto tablets.
-gpg --armor --export "$FPR" > orchard.asc
+### What the publish does
 
-# The CI secret: the signing subkey without the primary key's secret part.
-gpg --armor --export-secret-subkeys "$FPR" > orchard-signing-subkey.asc
+- `ci/publish` publishes `repo-ARCH` as before, unsigned, then brings its
+  signed copy up to date: each package file the copy lacks (or lacks the
+  signature of) is signed and uploaded, then the index and its signatures in
+  one upload, then files the release no longer has are removed from the copy
+  (`tools/pkgrepo signed-plan`).
+- It refuses to sign with a key that `orchard-trusted` does not list, and checks
+  each signature against `orchard.gpg` alone, as a tablet does.
+- The copy's `signed-by` asset names the key that signed it; a copy signed
+  with another key is signed again whole, and `signed-by` is written last.
+- A tablet that syncs in the second between the upload of a new index and of
+  its signature gets one signature error; the next `pacman -Sy` works.
+- `ci/container-verify` (after every publish) first updates a fresh Arch Linux
+  ARM container from the unsigned release with the old entry and installs
+  `orchard-keyring` there, checks that the key is trusted, then installs every
+  package from the signed copy with `Required DatabaseOptional` and that key
+  alone. The build and install checks use the signed copy too.
 
-# The offline backup: everything, encrypted with a passphrase you choose. Also a revocation certificate.
-gpg --export-secret-keys "$FPR" | gpg --symmetric --cipher-algo AES256 -o orchard-primary.gpg
-gpg --gen-revoke "$FPR" > orchard-revoke.asc
+### Replacing the key
 
-echo "$FPR"
-```
+Like the apk key, in two pushes, so that no tablet sees a signature by a key
+it does not trust yet:
 
-Keep `orchard-primary.gpg` and `orchard-revoke.asc` offline (two places).
+1. Generate the new key straight into a second secret and commit its public
+   half beside the old one in `orchard-keyring`: append it to `orchard.gpg`
+   and its fingerprint to `orchard-trusted` (`FINGERPRINT:4:`), raise the
+   recipe's `pkgver`, update its checksums, push. Tablets now trust both keys.
 
-## 2. Give CI the subkey
+   ```sh
+   # In a throwaway container (podman run --rm -i --network=none --tmpfs /gnupg -e GNUPGHOME=/gnupg docker.io/archlinux):
+   gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key \
+     'OrchardLinux packages <packages@orchardlinux.org>' ed25519 cert,sign never
+   gpg --armor --export-secret-keys | gh secret set ORCHARD_PACMAN_KEY_NEXT --repo OrchardLinux/packages  # on the host, from the container's output
+   gpg --armor --export                 # the public half, for orchard.gpg
+   ```
 
-```sh
-gh secret set ORCHARD_SIGNING_KEY --repo OrchardLinux/packages < orchard-signing-subkey.asc
-rm -rf "$GNUPGHOME" orchard-signing-subkey.asc
-```
+2. Some days later, when tablets have the new keyring: make the new secret
+   `ORCHARD_PACMAN_KEY` (rename it in `.github/workflows/build.yml`, or set
+   the secret again the same way), remove the old key from `orchard.gpg` and
+   `orchard-trusted` and add its fingerprint to `orchard-revoked`, raise
+   `pkgver` again, push. The next publish signs every copy again with the new
+   key.
 
-Commit `orchard.asc` as `keyring/orchard.asc`.
+### Retiring the unsigned releases
 
-## 3. Sign what is published
-
-Signatures are made when a package is published, so every package has to go
-through a publish once: raise each `pkgrel` (`tools/pkgrepo rebuild NAME...`)
-and push. Check that each release has a `.sig` per package and
-`orchard.db.sig`.
-
-## 4. Tablets trust the key
-
-Until an `orchard-keyring` package exists (not built yet; it would ship
-`orchard.asc` and the fingerprint the way `archlinuxarm-keyring` does), an
-image or a user adds the key once:
-
-```sh
-pacman-key --add orchard.asc
-pacman-key --lsign-key FINGERPRINT
-```
-
-and the repository entry becomes
-
-```ini
-[orchard]
-SigLevel = Required DatabaseOptional
-Server = https://github.com/OrchardLinux/packages/releases/download/repo-$arch
-```
-
-`DatabaseOptional` is what upstream Omarchy's repository uses. The index is
-signed too, so `SigLevel = Required` works; a tablet that syncs in the moment
-between the upload of a new index and of its signature would then get an
-error once and succeed on the next try.
-
-`ci/container-verify` and `ci/container-installable` use `Optional TrustAll`
-and need the same change (add the key, `Required`).
-
-## Replacing the CI subkey
-
-With the primary key restored from the backup: revoke or expire the old
-subkey (`gpg --edit-key FPR`), add a new one as in step 1, export the public
-key and the subkey again, set the secret again, commit the new
-`keyring/orchard.asc`. Tablets that trust the primary key accept the new
-subkey once they have the updated public key (the keyring package's job).
+`repo-ARCH` and `repo-edge-ARCH` can stop being published once no tablet
+names them any more, which is no sooner than every Omarchy A release since
+the move has had time to reach them. Until then they cost one upload of each
+new package more per publish.

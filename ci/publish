@@ -16,9 +16,14 @@
 # Packages go up first and the index last, and the files of the index before
 # this one stay: a tablet that read the old index still finds its packages.
 #
-# Signing: when ORCHARD_SIGNING_KEY holds the armored secret signing subkey
-# (docs/signing.md), every pacman package and the index are signed with it;
-# without it that repository is unsigned. apk indexes are signed with
+# Signing (docs/signing.md): each pacman repository is published twice. Its
+# release repo-ARCH (repo-edge-ARCH) stays unsigned, for the pacman.conf
+# tablets have had from the start (`SigLevel = Optional TrustAll`, which still
+# refuses a signature by a key pacman does not have). Its signed copy,
+# orchard-ARCH (orchard-edge-ARCH), has the same files and index, each with a
+# detached signature by ORCHARD_PACMAN_KEY: the armored secret key whose
+# fingerprint packages/orchard-keyring/arch/orchard-trusted lists. A copy
+# signed with another key is signed again whole. apk indexes are signed with
 # ORCHARD_APK_KEY, the private half of keys/*.rsa.pub, which tablets trust in
 # /etc/apk/keys (apk refuses an index it does not trust). An index signed with
 # another key (or none) is signed again, even when no package of its
@@ -39,6 +44,9 @@ apk_key=$(basename "${apk_keys[0]}")
 : "${ORCHARD_APK_KEY:?publish: ORCHARD_APK_KEY (the private half of keys/$apk_key) is not set}"
 [[ $(printf '%s\n' "$ORCHARD_APK_KEY" | openssl rsa -pubout 2>/dev/null) == "$(cat "${apk_keys[0]}")" ]] \
   || { echo "publish: ORCHARD_APK_KEY is not the private half of keys/$apk_key" >&2; exit 1; }
+# The pacman key: its fingerprint is checked against orchard-trusted where it signs (sign_pacman).
+: "${ORCHARD_PACMAN_KEY:?publish: ORCHARD_PACMAN_KEY (the secret key orchard-keyring trusts) is not set}"
+mapfile -t pacman_fingerprints < <(python3 "$repo/tools/pkgrepo" signing-key)
 
 for repository in orchard orchard-edge; do
 mapfile -t members < <(python3 "$repo/tools/pkgrepo" members --base arch --repository "$repository")
@@ -88,42 +96,27 @@ See the README for the whole pacman.conf entry."
   done
   printf '%s\n' "${drop[@]}" > "$work/new/.drop"
 
-  sign=()
-  if [[ -n ${ORCHARD_SIGNING_KEY:-} ]]; then
-    printf '%s\n' "$ORCHARD_SIGNING_KEY" > "$work/new/.signing-key"
-    sign=(--sign)
-  fi
-  # repo-add is pacman's; any architecture's container has it.
+  # repo-add is pacman's; any architecture's container has it. Unsigned: the signed copy is below.
   "$here/container" aarch64 -v "$work/new:/work" -w /work -- bash -euc '
     shopt -s nullglob
     packages=(*.pkg.tar.zst)
-    if [[ -f .signing-key ]]; then
-      export GNUPGHOME=$(mktemp -d)
-      gpg --batch --import .signing-key
-      rm .signing-key
-      for package in "${packages[@]}"; do gpg --batch --yes --detach-sign --no-armor "$package"; done
-    fi
     mapfile -t drop < <(grep . .drop || true)
     rm .drop
     db=$1.db.tar.gz
-    shift
-    (( ! ${#drop[@]} )) || repo-remove "$@" "$db" "${drop[@]}"
-    (( ! ${#packages[@]} )) || repo-add "$@" "$db" "${packages[@]}"
-  ' repo-add "$repository" "${sign[@]}"
+    (( ! ${#drop[@]} )) || repo-remove "$db" "${drop[@]}"
+    (( ! ${#packages[@]} )) || repo-add "$db" "${packages[@]}"
+  ' repo-add "$repository"
   sudo chown -R "$(id -u):$(id -g)" "$work/new"
   python3 "$repo/tools/pkgrepo" record --base arch --repository "$repository" --files "$work/new" \
     --kernels "$work/new/kernels.json" "$work/new/built.json" "${names[@]}"
 
   shopt -s nullglob
-  uploads=("$work"/new/*.pkg.tar.zst "$work"/new/*.pkg.tar.zst.sig)
+  uploads=("$work"/new/*.pkg.tar.zst)
   (( ! ${#uploads[@]} )) || gh release upload "$tag" --clobber "${uploads[@]}"
   # The index under the names pacman asks for.
   mkdir "$work/index"
   cp "$work/new/$db.tar.gz" "$work/index/$db"
   cp "$work/new/$files.tar.gz" "$work/index/$files"
-  for name in "$db" "$files"; do
-    [[ ! -f $work/new/$name.tar.gz.sig ]] || cp "$work/new/$name.tar.gz.sig" "$work/index/$name.sig"
-  done
   cp "$work/new/built.json" "$work/index/"
   [[ ! -f $work/new/kernels.json ]] || cp "$work/new/kernels.json" "$work/index/"
   gh release upload "$tag" --clobber "$work"/index/*
@@ -137,6 +130,114 @@ See the README for the whole pacman.conf entry."
   done
   echo "Published to $tag: ${names[*]}${drop[*]:+; removed: ${drop[*]}}"
   rm -rf "$work"
+done
+done
+
+# Sign every file DIR/sign.list names (paths below DIR) with the pacman key, a
+# detached FILE.sig beside each, check each signature against orchard-keyring's
+# public key alone, as a tablet does, and write the key's fingerprint to
+# DIR/signed-by.
+sign_pacman() {
+  "$here/container" aarch64 -v "$1:/work" -v "$repo/packages/orchard-keyring/arch:/keyring:ro" -w /work \
+    -e ORCHARD_PACMAN_KEY -e FINGERPRINTS="${pacman_fingerprints[*]}" -e KEYRING=/keyring/orchard.gpg -- bash -euc '
+    export GNUPGHOME=$(mktemp -d)
+    printf "%s\n" "$ORCHARD_PACMAN_KEY" | gpg --batch --quiet --import 2>/dev/null
+    key=$(gpg --batch --list-secret-keys --with-colons | awk -F: "\$1 == \"fpr\" { print \$10; exit }")
+    [[ -n $key && " $FINGERPRINTS " == *" $key "* ]] \
+      || { echo "publish: ORCHARD_PACMAN_KEY (${key:-no key}) is not a key orchard-trusted lists ($FINGERPRINTS)" >&2; exit 1; }
+    public=$(mktemp -d)
+    gpg --homedir "$public" --batch --quiet --import "$KEYRING" 2>/dev/null
+    while read -r file; do
+      gpg --batch --yes --quiet --local-user "$key!" --detach-sign --no-armor "$file"
+      gpg --homedir "$public" --batch --quiet --verify "$file.sig" "$file" 2>/dev/null \
+        || { echo "publish: the signature of $file does not verify with orchard.gpg" >&2; exit 1; }
+    done < sign.list
+    echo "$key" > signed-by
+    gpgconf --kill gpg-agent; gpgconf --homedir "$public" --kill gpg-agent
+  '
+  sudo chown -R "$(id -u):$(id -g)" "$1"
+}
+
+# The signed copy of each pacman repository: the files of repo-ARCH, the index
+# included, each signed, in orchard-ARCH (tools/pkgrepo signed-plan). Packages
+# first, then the index with its signatures, then what the release no longer
+# has goes. signed-by, the key's fingerprint, comes last, so a copy whose
+# signing with a new key stopped half way is signed again whole.
+for repository in orchard orchard-edge; do
+for arch in aarch64 armv7h; do
+  if [[ $repository == orchard ]]; then source=repo-$arch title="Package repository: $arch, signed"
+  else source=repo-edge-$arch title="Package repository: $arch, edge, signed"; fi
+  signed=$repository-$arch
+  db=$repository.db files=$repository.files
+  gh release view "$source" >/dev/null 2>&1 || continue
+  if ! gh release view "$signed" >/dev/null 2>&1; then
+    gh release create "$signed" --latest=false --title "$title" --notes \
+"The pacman repository \`$repository\` for $arch, signed with the key of the package orchard-keyring. Not a release to download by hand: pacman reads it.
+
+    [$repository]
+    SigLevel = Required DatabaseOptional
+    Server = https://github.com/$GH_REPO/releases/download/$repository-\$arch
+
+See the README for the whole pacman.conf entry."
+  fi
+  work=$(mktemp -d)
+  mkdir "$work/sign" "$work/index" "$work/copy"
+  mapfile -t source_assets < <(gh release view "$source" --json assets --jq '.assets[].name')
+  mapfile -t signed_assets < <(gh release view "$signed" --json assets --jq '.assets[].name')
+  signer=
+  if [[ " ${signed_assets[*]} " == *" signed-by "* ]]; then
+    gh release download "$signed" --pattern signed-by --dir "$work/copy"
+    signer=$(cat "$work/copy/signed-by")
+  fi
+  resign=()
+  [[ -n $signer && " ${pacman_fingerprints[*]} " == *" $signer "* ]] || resign=(--resign)
+  mapfile -t plan < <(python3 "$repo/tools/pkgrepo" signed-plan "${resign[@]}" \
+    --assets "${source_assets[@]}" --signed "${signed_assets[@]}")
+  : > "$work/sign.list"
+  for row in "${plan[@]}"; do
+    [[ $row == 'sign '* ]] || continue
+    file=${row#sign }
+    # Built in this run: the artifact; else the release's copy.
+    built=$(find "$artifacts" -name "$file" -print -quit)
+    if [[ -n $built ]]; then cp "$built" "$work/sign/"
+    else gh release download "$source" --pattern "$file" --dir "$work/sign"; fi
+    echo "sign/$file" >> "$work/sign.list"
+  done
+  for file in "$db" "$files" built.json kernels.json; do
+    [[ " ${source_assets[*]} " != *" $file "* ]] || gh release download "$source" --pattern "$file" --dir "$work/index"
+  done
+  [[ -f $work/index/$db && -f $work/index/$files ]] || { echo "publish: $source lacks its index" >&2; exit 1; }
+  # The index, unless the copy has it already, signed with this key.
+  index=1
+  if (( ! ${#resign[@]} )) && [[ " ${signed_assets[*]} " == *" $db.sig "* && " ${signed_assets[*]} " == *" $files.sig "* ]]; then
+    gh release download "$signed" --pattern "$db" --dir "$work/copy" 2>/dev/null || true
+    gh release download "$signed" --pattern "$files" --dir "$work/copy" 2>/dev/null || true
+    if cmp -s "$work/index/$db" "$work/copy/$db" && cmp -s "$work/index/$files" "$work/copy/$files"; then index=0; fi
+  fi
+  (( ! index )) || printf '%s\n' "index/$db" "index/$files" >> "$work/sign.list"
+  signed_now=$(grep -c . "$work/sign.list" || true)
+  if (( signed_now )); then
+    sign_pacman "$work"
+    shopt -s nullglob
+    uploads=("$work"/sign/*)
+    shopt -u nullglob
+    (( ! ${#uploads[@]} )) || gh release upload "$signed" --clobber "${uploads[@]}"
+  fi
+  # The index and its signatures in one upload, built.json and kernels.json beside them.
+  (( ! index )) || gh release upload "$signed" --clobber "$work"/index/*
+  mapfile -t signed_assets < <(gh release view "$signed" --json assets --jq '.assets[].name')
+  mapfile -t plan < <(python3 "$repo/tools/pkgrepo" signed-plan --assets "${source_assets[@]}" --signed "${signed_assets[@]}")
+  for row in "${plan[@]}"; do
+    case $row in
+      'sign '*) echo "publish: $signed still lacks ${row#sign } or its signature" >&2; exit 1 ;;
+      'delete '*) gh release delete-asset "$signed" "${row#delete }" --yes ;;
+    esac
+  done
+  if [[ -f $work/signed-by && $(cat "$work/signed-by") != "$signer" ]]; then
+    gh release upload "$signed" --clobber "$work/signed-by"
+  fi
+  echo "Signed copy $signed of $source: $signed_now files signed"
+  rm -rf "${work:?}"
 done
 done
 

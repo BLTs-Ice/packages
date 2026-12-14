@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # List the repositories a tablet has in a pacman.conf, ahead of Arch Linux
-# ARM's: [orchard] (this repository, as published), then on 64-bit upstream
-# Omarchy's [omarchy], signed with Omarchy's key (omarchy-pkgs.asc): omarchy-a
-# depends on its Omacalc and keyring. With --trust, this system's keyring
-# trusts that key too. With --edge, [orchard-edge] (repo-edge-ARCH, the -dev
-# twins) follows [orchard], as on a tablet on the edge channel, once it is
-# published.
+# ARM's: [orchard] (this repository, as published: its signed copy
+# orchard-ARCH, with `SigLevel = Required DatabaseOptional`), then on 64-bit
+# upstream Omarchy's [omarchy], signed with Omarchy's key (omarchy-pkgs.asc):
+# omarchy-a depends on its Omacalc and keyring. This system's pacman keyring
+# trusts orchard-keyring's key (packages/orchard-keyring/arch), unless it has
+# it already (the package installed it); with --trust, Omarchy's key too.
+# With --edge, [orchard-edge] (orchard-edge-ARCH, the -dev twins) follows
+# [orchard], as on a tablet on the edge channel, once it is published.
+#
+# Until a repository's signed copy is published (docs/signing.md), its
+# unsigned release (repo-ARCH, repo-edge-ARCH) stands in.
 #
 #   tablet-repos PACMAN_CONF ARCH SERVER_BASE [--trust] [--edge]
-#   SERVER_BASE: the releases' download URL; [orchard] is its repo-ARCH
+#   SERVER_BASE: the releases' download URL; [orchard] is its orchard-ARCH
 set -euo pipefail
 conf=$1 arch=$2 base=$3
 shift 3
@@ -20,13 +25,26 @@ for option in "$@"; do
     *) echo "tablet-repos: unknown option $option" >&2; exit 2 ;;
   esac
 done
-# Unsigned for now: see docs/signing.md for the entry once the key exists.
 # The server is listed twice: pacman tries the next Server line when a
 # download fails, and GitHub's release downloads fail now and then for a
 # moment (HTTP 618), which otherwise failed the whole build.
-sed -i "/^\[core\]/i [orchard]\nSigLevel = Optional TrustAll\nServer = $base/repo-$arch\nServer = $base/repo-$arch\n" "$conf"
+entry() { # REPOSITORY SIGNED UNSIGNED: its section, before [core]
+  local release=$2 siglevel='Required DatabaseOptional'
+  if ! curl -fsIL -o /dev/null --retry 3 "$base/$2/$1.db"; then release=$3 siglevel='Optional TrustAll'; fi
+  sed -i "/^\[core\]/i [$1]\nSigLevel = $siglevel\nServer = $base/$release\nServer = $base/$release\n" "$conf"
+}
+keyring=$(cd "$(dirname "$0")/../packages/orchard-keyring/arch" && pwd)
+pacman-key -l >/dev/null 2>&1 || pacman-key --init >/dev/null
+while IFS=: read -r fingerprint _; do
+  [[ -n $fingerprint && $fingerprint != '#'* ]] || continue
+  if ! pacman-key --list-keys "$fingerprint" >/dev/null 2>&1; then
+    pacman-key --add "$keyring/orchard.gpg"
+    pacman-key --lsign-key "$fingerprint"
+  fi
+done < "$keyring/orchard-trusted"
+entry orchard "orchard-$arch" "repo-$arch"
 if [[ $edge == --edge ]] && curl -fsIL -o /dev/null --retry 3 "$base/repo-edge-$arch/orchard-edge.db"; then
-  sed -i "/^\[core\]/i [orchard-edge]\nSigLevel = Optional TrustAll\nServer = $base/repo-edge-$arch\nServer = $base/repo-edge-$arch\n" "$conf"
+  entry orchard-edge "orchard-edge-$arch" "repo-edge-$arch"
 fi
 if [[ $arch == aarch64 ]]; then
   sed -i "/^\[core\]/i [omarchy]\nServer = https://pkgs.omarchy.org/stable/\$arch\n" "$conf"

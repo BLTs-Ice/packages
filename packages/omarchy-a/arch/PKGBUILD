@@ -18,12 +18,15 @@
 
 pkgname=omarchy-a
 pkgver=0.6.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Omarchy A: the touch desktop for Apple A-chip devices, its configuration and system defaults'
 arch=('aarch64' 'armv7h')
 url='https://github.com/OrchardLinux/omarchy-a'
 license=('GPL-2.0-or-later')
 depends=(
+  # The key that signs [orchard] and [orchard-edge]: every tablet trusts it
+  # before its pacman.conf asks for their signatures (package-install).
+  orchard-keyring
   sudo
   # The installer hashes the lock-screen PIN with it; the PIN check uses it too.
   openssl

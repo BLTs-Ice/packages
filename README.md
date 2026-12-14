@@ -39,6 +39,7 @@ packages are built for all four.
 | `ladybird` | yes | - | Ladybird from [OrchardLinux/ladybird](https://github.com/OrchardLinux/ladybird) (`orchard` branch: touch input, the on-screen keyboard, the desktop's theme colors, system-wide defaults, an ARMv8.0 baseline for the A9 and A10), laid out like upstream Omarchy's `ladybird-bin`; replaces it. Painting on the GPU is off by default: `ladybird --force-enable-features=gpu_painting` turns it on, for Mesa's PowerVR driver too. |
 | `omarchy-speedtest` | - | yes | The Network Speed Test's client (`/usr/lib/omarchy/speedtest`), from [omacom/omarchy-speedtest](https://github.com/omacom/omarchy-speedtest), which upstream Omarchy publishes for 64-bit only. Follows its releases. |
 | `yay` | yes | yes | The AUR helper Omarchy's menu runs (Install > AUR, Install > Browser and the others that build from the AUR), from [Jguer/yay](https://github.com/Jguer/yay) with the AUR's recipe. Follows its releases. Arch Linux ARM has none; upstream Omarchy publishes it for 64-bit only, and with `[orchard]` first, 64-bit tablets take ours as well: one package for every board. |
+| `orchard-keyring` | yes | yes | The key that signs `[orchard]` and `[orchard-edge]`, for pacman's keyring (as `archlinuxarm-keyring` carries Arch Linux ARM's): installing it trusts the repositories' signatures. Omarchy A depends on it. |
 | `omarchy-a` | yes | yes | Omarchy A's own files: the touch desktop, its configuration and system defaults, from [OrchardLinux/omarchy-a](https://github.com/OrchardLinux/omarchy-a), built with its Makefile. Follows its releases; nothing is built until its first release that builds this way. Conflicts with upstream Omarchy's `omarchy`. |
 | `linux-orchard-apple-16k`, `linux-orchard-apple-4k` | yes | - | orchard's kernel, modules, the boards' device trees, initrd and hardware defaults for A9 and later (16 KiB pages) or A7 to A8X: an orchard release's platform layer, installed unchanged by a plain PKGBUILD and APKBUILD; orchard's installer installs this package. Its pacman hooks (apk: scripts and trigger) run orchard's `boot-entries`, which keeps the system's boot entries current and the previous kernel as a fallback. The two conflict. |
 | `linux-orchard-apple-armv7` | - | yes | The same for the 32-bit boards (Alpine: `armv7`). |
@@ -82,13 +83,26 @@ and tablets go back to Arch's build by the ordinary update.
 
 ## Using the repository
 
-In `/etc/pacman.conf`, before every other repository (and before `[omarchy]`
-on an Omarchy system):
+The repository is signed ([docs/signing.md](docs/signing.md)). Trust its key
+once: install `orchard-keyring` from the repository's unsigned release, which
+has the same packages (list `[orchard]` with
+`Server = https://github.com/OrchardLinux/packages/releases/download/repo-$arch`
+and `SigLevel = Optional TrustAll`, run `pacman -Sy orchard-keyring`, then
+change the entry to the one below), or add the key by hand from
+`packages/orchard-keyring/arch/orchard.gpg`:
+
+```sh
+pacman-key --add orchard.gpg
+pacman-key --lsign-key 3487317EC3E52603C54B6743B2E8B9F67D52036B
+```
+
+Then in `/etc/pacman.conf`, before every other repository (and before
+`[omarchy]` on an Omarchy system):
 
 ```ini
 [orchard]
-SigLevel = Optional TrustAll
-Server = https://github.com/OrchardLinux/packages/releases/download/repo-$arch
+SigLevel = Required DatabaseOptional
+Server = https://github.com/OrchardLinux/packages/releases/download/orchard-$arch
 
 [omarchy]
 Server = https://pkgs.omarchy.org/stable/$arch
@@ -100,9 +114,10 @@ Include = /etc/pacman.d/mirrorlist
 
 Then `pacman -Syu`.
 
-The repository is **not signed yet**, hence `SigLevel = Optional TrustAll`:
-pacman trusts what GitHub serves over HTTPS. [docs/signing.md](docs/signing.md)
-has the steps that remain and the entry to use afterwards.
+Systems set up before the repository was signed name the unsigned release
+(`Server = …/repo-$arch` with `SigLevel = Optional TrustAll`). It is still
+published with every package, so they keep updating; Omarchy A moves them to
+the signed entry on its own once `orchard-keyring` is installed.
 
 `gpu-probe` is at `/usr/lib/orchard/gpu-probe`; `/usr/lib/omarchy-a/gpu-probe`
 links to it for omarchy-a's login session.
@@ -189,8 +204,8 @@ and installs the twins:
 
 ```ini
 [orchard-edge]
-SigLevel = Optional TrustAll
-Server = https://github.com/OrchardLinux/packages/releases/download/repo-edge-$arch
+SigLevel = Required DatabaseOptional
+Server = https://github.com/OrchardLinux/packages/releases/download/orchard-edge-$arch
 ```
 
 ```sh
@@ -198,8 +213,8 @@ pacman -Sy omarchy-a-dev omaweb-dev omacam-dev omactivity-dev mesa-dev ladybird-
 ```
 
 Back to releases: `pacman -S omarchy-a omaweb omacam omactivity mesa ladybird`, then remove
-the `[orchard-edge]` entry. It is signed like `[orchard]` (the same key, once
-it exists: docs/signing.md).
+the `[orchard-edge]` entry. It is signed like `[orchard]`, with the same key
+(its unsigned release is `repo-edge-$arch`).
 
 A test tablet installed before kernel packages takes its kernel package once with
 `pacman -S --overwrite '/usr/*' linux-orchard-PLATFORM` (Alpine: `apk add linux-orchard-PLATFORM`).
@@ -312,7 +327,7 @@ the twins to their source's newest main commit; `bump` runs it, so *Follow
 sources* does every 20 minutes. A new twin is a `source.json` like the others'
 (commit empty) and one `tools/pkgrepo edge --package NAME`. The publish writes
 `[orchard-edge]` the same way as `[orchard]`, into the releases
-`repo-edge-ARCH` (`orchard-edge.db`), and the install check swaps every twin
+`repo-edge-ARCH` (`orchard-edge.db`) and its signed copy `orchard-edge-ARCH`, and the install check swaps every twin
 in after the `[orchard]` packages.
 
 How the packages write boot entries is orchard's
@@ -369,9 +384,13 @@ tablet stops with a dependency error and changes nothing.
 
 **Publishing.** One job writes the index, one run at a time. Packages are
 uploaded first and the index last; the package files of the previous index
-are kept, older ones removed. Then a fresh Arch Linux ARM container per
-architecture installs Arch's `labwc`, `wlroots0.20` and `mesa`, adds
-`[orchard]`, and has to end up with every package of the repository installed
+are kept, older ones removed. Each pacman release (`repo-ARCH`, unsigned) then
+gets its signed copy (`orchard-ARCH`) brought up to date, every file signed
+with `ORCHARD_PACMAN_KEY` (docs/signing.md). Then a fresh Arch Linux ARM
+container per architecture installs `orchard-keyring` from the unsigned
+release, as an older tablet does, and Arch's `labwc`, `wlroots0.20` and
+`mesa`, adds the signed `[orchard]`, and has to end up with every package of
+the repository installed
 from it and a clean `pacman -Dk`. A fresh Alpine container per architecture
 does the same with the apk repository, a fresh Debian container per
 architecture with the apt repository, and a fresh Fedora container with the
