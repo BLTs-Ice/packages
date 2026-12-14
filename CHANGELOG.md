@@ -12,6 +12,12 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### wpewebkit 1:2.54.5-1
+
+- WebKit 2.54.5 for Omaweb: font optical sizing applies again, collapsed
+  table borders under CSS zoom are painted, media over custom URI schemes
+  loads, and several crashes and rendering issues are fixed.
+
 ### pacman repositories: signed
 
 - `[orchard]` and `[orchard-edge]` are signed now: every package and the

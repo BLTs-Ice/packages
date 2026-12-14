@@ -1,4 +1,4 @@
-From 1e5fc76b6c031d10dd7f9e34ceb981d61c6ad178 Mon Sep 17 00:00:00 2001
+From e227479a62f5e27facef52a8fa774fa089d8016f Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Berkay=20K=C3=B6sebay?= <brkosebay@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 21:32:45 +0100
 Subject: [PATCH] Present WPE WebGPU canvases with fenced DMA-BUFs in a
@@ -17,7 +17,7 @@ Assisted-by: LLM
  Source/WebCore/SourcesCocoa.txt               |  32 +++
  Source/WebCore/SourcesWPE.txt                 |  31 ++
  .../WebCore/html/canvas/GPUCanvasContext.cpp  |  14 +-
- .../html/canvas/GPUCanvasContextGBM.cpp       | 190 ++++++++++++
+ .../html/canvas/GPUCanvasContextGBM.cpp       | 187 ++++++++++++
  .../WebCore/html/canvas/GPUCanvasContextGBM.h |  58 ++++
  Source/WebCore/page/ChromeClient.cpp          |  11 +
  Source/WebCore/page/ChromeClient.h            |   2 +-
@@ -35,7 +35,7 @@ Assisted-by: LLM
  .../WebGPU/RemoteCompositorIntegrationProxy.h |   3 +
  .../WebGPU/RemotePresentationContextProxy.cpp |  25 +-
  Source/cmake/OptionsWPE.cmake                 |   3 +
- 29 files changed, 915 insertions(+), 65 deletions(-)
+ 29 files changed, 912 insertions(+), 65 deletions(-)
  create mode 100644 Source/WebCore/Modules/WebGPU/Implementation/wgpu/WebGPUWgpuCompositorIntegration.cpp
  create mode 100644 Source/WebCore/Modules/WebGPU/Implementation/wgpu/WebGPUWgpuCompositorIntegration.h
  create mode 100644 Source/WebCore/Modules/WebGPU/Implementation/wgpu/WebGPUWgpuPresentationContext.cpp
@@ -684,7 +684,7 @@ index 9a7ac28..5c77e6a 100644
      return nullptr;
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContextGBM.cpp b/Source/WebCore/html/canvas/GPUCanvasContextGBM.cpp
 new file mode 100644
-index 0000000..01c36e9
+index 0000000..e6b1a92
 --- /dev/null
 +++ b/Source/WebCore/html/canvas/GPUCanvasContextGBM.cpp
 @@ -0,0 +1,187 @@
@@ -982,7 +982,7 @@ index c884441..588efd0 100644
      virtual RefPtr<ShapeDetection::BarcodeDetector> createBarcodeDetector(const ShapeDetection::BarcodeDetectorOptions&) const;
      virtual void getBarcodeDetectorSupportedFormats(CompletionHandler<void(Vector<ShapeDetection::BarcodeFormat>&&)>&&) const;
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp
-index bf8bf01..7bc0d7b 100644
+index 62f3ae1..3e392c8 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.cpp
 @@ -39,12 +39,14 @@ GraphicsLayerContentsDisplayDelegateCoordinated::~GraphicsLayerContentsDisplayDe
@@ -992,17 +992,17 @@ index bf8bf01..7bc0d7b 100644
 +    m_hasPendingBuffer = true;
  }
  
- bool GraphicsLayerContentsDisplayDelegateCoordinated::display(CoordinatedPlatformLayer& layer, std::optional<Damage>&& dirtyRegion)
+ void GraphicsLayerContentsDisplayDelegateCoordinated::display(CoordinatedPlatformLayer& layer, std::optional<Damage>&& dirtyRegion)
  {
      assertIsHeld(layer.lock());
--    if (!m_displayBuffer)
+-    if (m_displayBuffer)
 +    // A pending null buffer removes the previously composited canvas contents.
-+    if (!std::exchange(m_hasPendingBuffer, false))
-         return false;
++    if (std::exchange(m_hasPendingBuffer, false))
+         layer.setContentsBuffer(WTF::move(m_displayBuffer), WTF::move(dirtyRegion));
+ }
  
-     layer.setContentsBuffer(WTF::move(m_displayBuffer), WTF::move(dirtyRegion));
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.h b/Source/WebCore/platform/graphics/texmap/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.h
-index ada3480..97e8831 100644
+index 8cce35b..2eecbaa 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.h
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/GraphicsLayerContentsDisplayDelegateCoordinated.h
 @@ -47,6 +47,7 @@ protected:
@@ -1211,7 +1211,7 @@ index 4bff6c2..b60effd 100644
  }
  
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
-index b77a76a..805abbb 100644
+index 4c660c6..76205b8 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
 @@ -552,7 +552,7 @@ static const char* seccompStrerror(int negativeErrno)
@@ -1247,8 +1247,8 @@ index b77a76a..805abbb 100644
          const char* dataDir = g_get_user_data_dir();
          GUniquePtr<char> rrOutputDir(g_build_filename(dataDir, "rr", nullptr));
  
-@@ -861,7 +867,8 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
-         sandboxArgs.append("--unshare-pid");
+@@ -862,7 +868,8 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+         sandboxArgs.append("--new-session");
      }
  
 -    addExtraPaths(launchOptions.extraSandboxPaths, sandboxArgs);
@@ -1257,7 +1257,7 @@ index b77a76a..805abbb 100644
  
      if (launchOptions.processType == ProcessLauncher::ProcessType::DBusProxy) {
          sandboxArgs.appendList<CString>({
-@@ -888,14 +895,15 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -889,14 +896,15 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  #endif
      }
  
@@ -1276,7 +1276,7 @@ index b77a76a..805abbb 100644
          // On distros using a suid bwrap it drops this env var
          // so we have to pass it through to the children.
          sandboxArgs.appendList<CString>({
-@@ -970,6 +978,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -971,6 +979,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
          bindGtkData(sandboxArgs);
  #endif
          dbusProxy.launch(launchOptions);
@@ -1288,7 +1288,7 @@ index b77a76a..805abbb 100644
      } else {
          // Only X11 users need this for XShm which is only the Web process.
          sandboxArgs.append("--unshare-ipc");
-@@ -977,20 +990,20 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+@@ -978,20 +991,20 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
  
  #if ENABLE(DEVELOPER_MODE)
      const char* execDirectory = g_getenv("WEBKIT_EXEC_PATH");
@@ -1471,7 +1471,7 @@ index 970a7ea..af05a12 100644
  
  void RemotePresentationContextProxy::present(uint32_t frameIndex, bool presentToGPUProcess)
 diff --git a/Source/cmake/OptionsWPE.cmake b/Source/cmake/OptionsWPE.cmake
-index 094c4b4..75aa9be 100644
+index 0946744..d09e6f3 100644
 --- a/Source/cmake/OptionsWPE.cmake
 +++ b/Source/cmake/OptionsWPE.cmake
 @@ -116,6 +116,7 @@ WEBKIT_OPTION_DEFINE(USE_LIBBACKTRACE "Whether to enable usage of libbacktrace."
@@ -1492,5 +1492,5 @@ index 094c4b4..75aa9be 100644
  WEBKIT_OPTION_DEPEND(USE_GBM USE_LIBDRM)
  WEBKIT_OPTION_DEPEND(USE_EXTERNAL_HOLEPUNCH ENABLE_VIDEO)
 -- 
-2.49.0
+2.54.0 (Apple Git-157)
 

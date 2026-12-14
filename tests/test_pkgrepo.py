@@ -1019,7 +1019,12 @@ class WebKitReleases(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.packages = Path(self.directory.name)
         shutil.copytree(ROOT / 'packages/wpewebkit', self.packages / 'wpewebkit')
-        self.archive = b'the 2.54.5 archive'
+        # The pinned release, whichever the follow runs took last; the next stable and development ones.
+        self.pinned = json.loads((self.packages / 'wpewebkit/source.json').read_text())['version']
+        major, minor, micro = map(int, self.pinned.split('.'))
+        self.next = f'{major}.{minor}.{micro + 1}'
+        self.development = f'{major}.{minor + 1}.1'
+        self.archive = f'the {self.next} archive'.encode()
         self.digest = hashlib.sha256(self.archive).hexdigest()
 
     def tearDown(self):
@@ -1051,29 +1056,30 @@ class WebKitReleases(unittest.TestCase):
         self.assertFalse(pkgrepo.stable_release('2.55.1'))
 
     def test_a_new_stable_release_moves_the_recipe(self):
-        moved, built, pin = self.follow(['2.54.4', '2.54.5', '2.55.1'])
+        moved, built, pin = self.follow([self.pinned, self.next, self.development])
         self.assertTrue(moved)
-        self.assertEqual(built['version'], '1:2.54.5-1')
+        self.assertEqual(built['version'], f'1:{self.next}-1')
         self.assertIn(self.digest, built['text'])
-        self.assertEqual((pin['version'], pin['sha256']), ('2.54.5', self.digest))
-        self.assertEqual(pin['url'], 'https://wpewebkit.org/releases/wpewebkit-2.54.5.tar.xz')
+        self.assertEqual((pin['version'], pin['sha256']), (self.next, self.digest))
+        self.assertEqual(pin['url'], f'https://wpewebkit.org/releases/wpewebkit-{self.next}.tar.xz')
 
     def test_a_development_release_or_the_pinned_one_moves_nothing(self):
-        moved, built, _ = self.follow(['2.54.4', '2.55.1'])
+        moved, built, _ = self.follow([self.pinned, self.development])
         self.assertFalse(moved)
-        self.assertEqual(built['pkgver'], '2.54.4')
+        self.assertEqual(built['pkgver'], self.pinned)
 
     def test_an_archive_unlike_its_published_checksum_moves_nothing(self):
         with self.assertRaises(pkgrepo.FollowError):
-            self.follow(['2.54.5'], digest='0' * 64)
-        self.assertEqual(pkgrepo.json.loads((self.packages / 'wpewebkit/source.json').read_text())['version'], '2.54.4')
+            self.follow([self.next], digest='0' * 64)
+        self.assertEqual(pkgrepo.json.loads((self.packages / 'wpewebkit/source.json').read_text())['version'],
+                         self.pinned)
 
     def test_a_patch_that_no_longer_applies_moves_nothing(self):
         def patches(*_):
             raise pkgrepo.FollowError('0002 does not apply')
         with self.assertRaises(pkgrepo.FollowError):
-            self.follow(['2.54.5'], patches=patches)
-        self.assertIn('pkgver=2.54.4', (self.packages / 'wpewebkit/arch/PKGBUILD').read_text())
+            self.follow([self.next], patches=patches)
+        self.assertIn(f'pkgver={self.pinned}\n', (self.packages / 'wpewebkit/arch/PKGBUILD').read_text())
 
     def test_the_patch_check_applies_the_recipes_patches_with_no_fuzz(self):
         # A real archive and a real patch: the line it changes is there, then it is not.

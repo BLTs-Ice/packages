@@ -2,7 +2,7 @@
 # ALARM: Kevin Mihelich <kevin@archlinuxarm.org>
 #  - build v7 with vfpv3, neon is broken
 #
-# Based on Arch extra/wpewebkit 2.54.4-1 (360091f7294d) and ALARM's
+# Based on Arch extra/wpewebkit 2.54.5-1 (1faa631d3e5e) and ALARM's
 # armv7h changes (45e46525aa08). Hasher.pm produces identical IDL tables
 # on 32- and 64-bit Perl. The Skia backport skips filters outside damage.
 # The WPE WebGPU backend uses Vulkan, available on our aarch64 targets.
@@ -38,8 +38,8 @@
 
 pkgname=wpewebkit
 epoch=1
-pkgver=2.54.4
-pkgrel=8
+pkgver=2.54.5
+pkgrel=1
 pkgdesc="Embeddable web content engine"
 url="https://wpewebkit.org"
 arch=('aarch64' 'armv7h')
@@ -156,13 +156,13 @@ source=(
   0012-webgpu-wpe-presentation-sandbox-build.patch
   0020-touch-flick-physics.patch
 )
-sha256sums=('1c26f099933666c14a87424907a67b0cb08263e8ea7c7065af644817c05051f7'
+sha256sums=('f9b8bad19d2873a5a433b2d69877319ad1d910cb10fce7d35e2ae8ac42f6f77c'
             '2c97d776ca89c7e77daf9f72f51bfcaf5aceda9dbd3e8a56381ea9073cad5060'
             '9ed629243243b08f34cc5672cc4e071292ce678ff0b6be5dfb5b8d31e7c0bc7e'
             '2de42d943e3598e460e78a932c516c24de04dc7767defd3d0bf1ea57aee2b1bf'
             'cbd4778b2dbefa58436768e70bdc8b2aa51dd32b20cd22172ea2b04db6977087'
             'ded7822ea6880d069e7ff4195af6a93d756cb67d852ecc9871c102147d93bed2'
-            'f8dd04249e32804f29820b764d269712aff4daad2cf1aae9bbce751d271e2eab'
+            '531092032b371c92e17425e7ccf9f6d213281dfe89fbb8a8fcb4be56e5ad8b27'
             '3d42f4313216b3d66d5fd7016c14bd71a5f2e05981271213a409d59115f4e9a2')
 
 prepare() {
