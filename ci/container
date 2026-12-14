@@ -6,7 +6,7 @@
 #
 # ARCH is a base's architecture: aarch64 or armv7h (Arch Linux ARM), or
 # alpine-aarch64 or alpine-armv7 (Alpine's official image, the same release
-# Minimal Alpine of OrchardLinux/distributions builds on), or debian-arm64 or
+# Minimal Alpine, OrchardLinux/alpine, builds on), or debian-arm64 or
 # debian-armhf (Debian's official image of the release the Debian root builds on). aarch64 is a pinned image. armv7h is Arch Linux
 # ARM's official root archive of one dated build (the copy omarchy-a keeps in
 # its releases, which verified its signature), imported once per host. 32-bit

@@ -106,8 +106,9 @@ has the steps that remain and the entry to use afterwards.
 `gpu-probe` is at `/usr/lib/orchard/gpu-probe`; `/usr/lib/omarchy-a/gpu-probe`
 links to it for omarchy-a's login session.
 
-On Alpine (Minimal Alpine, from OrchardLinux/distributions) the apk index is
-signed, and apk refuses an index whose key it does not trust. Add the key once, then the repository:
+On Alpine (Minimal Alpine, from OrchardLinux/alpine) the apk index is signed,
+and apk refuses an index whose key it does not trust. Add the key once, then
+the repository:
 
 ```sh
 wget -O /etc/apk/keys/orchardlinux-packages-6b1bb147.rsa.pub \
@@ -349,7 +350,7 @@ private half of `keys/orchardlinux-packages.gpg`; the Debian containers trust
 only that key.
 
 **Builders.** GitHub's free arm64 runners. Alpine packages build with abuild in
-Alpine's official image (the release Minimal Alpine of OrchardLinux/distributions
+Alpine's official image (the release Minimal Alpine, OrchardLinux/alpine,
 uses), `armv7` in its 32-bit mode. Debian packages build with dpkg-deb in Debian's official image,
 both architectures in its arm64 container: nothing of the package runs while
 it is built. `aarch64` builds in a pinned Arch
