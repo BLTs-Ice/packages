@@ -3,8 +3,8 @@
   "repository": "OrchardLinux/camera",
   "branch": "main",
   "version": "0.1.2",
-  "revision": 18,
-  "commit": "c358b8a76399747ecefa5431af7bed53201e5a2e",
-  "url": "https://github.com/OrchardLinux/camera/archive/c358b8a76399747ecefa5431af7bed53201e5a2e.tar.gz",
-  "sha256": "29f2fd6d7535d28fc6c2a0db24c24f1addc3f80a48e72b29df685b22e70ef9d9"
+  "revision": 19,
+  "commit": "409e3397c462dfa360c8bfce1fc300ed9eec260c",
+  "url": "https://github.com/OrchardLinux/camera/archive/409e3397c462dfa360c8bfce1fc300ed9eec260c.tar.gz",
+  "sha256": "79cbd9b645068134078a15d319bcd7b0d6b69731f03fe4a82da065ca71d092f5"
 }
