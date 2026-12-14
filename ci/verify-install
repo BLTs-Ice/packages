@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the published repository of one base and architecture in a fresh container.
 #
-#   ci/verify-install BASE ARCH       BASE: arch or alpine
+#   ci/verify-install BASE ARCH       BASE: arch, alpine or debian
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 base=$1 arch=$2
@@ -10,6 +10,9 @@ if [[ $base == alpine ]]; then
   # apk asks SERVER/ARCH/APKINDEX.tar.gz: the release named after the architecture.
   "$here/container" "alpine-$arch" -v "$(dirname "$here"):/repo:ro" -e ORCHARD_SERVER="$download" \
     -- sh /repo/ci/container-verify-alpine
+elif [[ $base == debian ]]; then
+  "$here/container" "debian-$arch" -v "$(dirname "$here"):/repo:ro" -e ORCHARD_SERVER="$download" \
+    -- bash /repo/ci/container-verify-debian
 else
   "$here/container" "$arch" -v "$(dirname "$here"):/repo:ro" -e ORCHARD_SERVER_BASE="$download" \
     -- bash /repo/ci/container-verify

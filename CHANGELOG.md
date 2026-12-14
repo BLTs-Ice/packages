@@ -12,6 +12,14 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### linux-orchard-apple-16k, -apple-4k, -apple-armv7 0.3.24-1 and their -dev twins (Debian, new)
+
+- orchard's kernel for Debian: every kernel package is now also published as
+  a Debian package, in a signed apt repository per architecture (`arm64`,
+  `armhf`). A Debian system on an iPad or iPhone gets kernel updates with its
+  ordinary `apt upgrade`, and its boot entries follow each update, keeping
+  the previous kernel as the fallback, as on Arch and Alpine.
+
 ### wlroots0.20 1:0.20.2-9
 
 - A fullscreen app gets more of the GPU on the A7 to A10: when its window

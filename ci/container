@@ -6,7 +6,8 @@
 #
 # ARCH is a base's architecture: aarch64 or armv7h (Arch Linux ARM), or
 # alpine-aarch64 or alpine-armv7 (Alpine's official image, the same release
-# minimal-linux builds on). aarch64 is a pinned image. armv7h is Arch Linux
+# minimal-linux builds on), or debian-arm64 or debian-armhf (Debian's official
+# image of the release the Debian root builds on). aarch64 is a pinned image. armv7h is Arch Linux
 # ARM's official root archive of one dated build (the copy omarchy-a keeps in
 # its releases, which verified its signature), imported once per host. 32-bit
 # containers run in the 64-bit kernel's 32-bit mode where the CPU has one, else
@@ -67,6 +68,8 @@ case "$arch" in
   # An x86_64 host's own Arch Linux, for its native compilers (ci/container-native-clang).
   native-x86_64) platform=linux/amd64; wrap=() ;;
   alpine-armv7) platform=linux/arm/v7; wrap=(linux32) ;;
+  debian-arm64) platform=linux/arm64; wrap=() ;;
+  debian-armhf) platform=linux/arm/v7; wrap=(linux32) ;;
   *) echo "ci/container: unknown architecture $arch" >&2; exit 2 ;;
 esac
 # Not every arm64 CPU runs 32-bit code: some of GitHub's ubuntu-24.04-arm
@@ -104,7 +107,7 @@ if (( ${#wrap[@]} )); then
 fi
 if [[ $query == emulated ]]; then
   # A 32-bit container the CPU runs itself has linux32's armv8l; under qemu-arm it says armv7l.
-  [[ $arch == armv7h || $arch == alpine-armv7 ]] && (( ${#wrap[@]} == 0 ))
+  [[ $arch == armv7h || $arch == alpine-armv7 || $arch == debian-armhf ]] && (( ${#wrap[@]} == 0 ))
   exit
 fi
 # CONTAINER_IMAGE: another image of this architecture (ci/build-package's builder
@@ -113,5 +116,8 @@ fi
 # ${a[@]+"${a[@]}"}: bash 3.2 (macOS) takes an empty array for an unbound variable.
 remove=(--rm)
 [[ ${CONTAINER_KEEP:-} != 1 ]] || remove=()
-exec "$engine" run ${remove[@]+"${remove[@]}"} --platform "$platform" -e ORCHARD_ARCH="${arch#alpine-}" -e RANK_MIRRORS_ARCH="$arch" \
+# The base's own name for the architecture: alpine-armv7 is armv7, debian-armhf armhf.
+target=${arch#alpine-}
+target=${target#debian-}
+exec "$engine" run ${remove[@]+"${remove[@]}"} --platform "$platform" -e ORCHARD_ARCH="$target" -e RANK_MIRRORS_ARCH="$arch" \
   ${options[@]+"${options[@]}"} "$image" ${wrap[@]+"${wrap[@]}"} "$@"

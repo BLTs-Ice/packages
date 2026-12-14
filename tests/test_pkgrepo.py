@@ -64,16 +64,47 @@ class Recipes(unittest.TestCase):
         for name in ('omaweb', 'omacam'):
             self.assertRegex(common, rf'(?m)^  {name}$', name)
 
-    def test_the_kernel_packages_exist_for_both_bases(self):
-        for platform, arch, alpine in (('apple-16k', 'aarch64', 'aarch64'), ('apple-4k', 'aarch64', 'aarch64'),
-                                       ('apple-armv7', 'armv7h', 'armv7')):
+    def test_the_kernel_packages_exist_for_every_base(self):
+        for platform, arch, alpine, debian in (('apple-16k', 'aarch64', 'aarch64', 'arm64'),
+                                               ('apple-4k', 'aarch64', 'aarch64', 'arm64'),
+                                               ('apple-armv7', 'armv7h', 'armv7', 'armhf')):
             name = 'linux-orchard-' + platform
-            self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine'])
+            self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine', 'debian'])
             self.assertEqual(pkgrepo.recipe(name)['arch'], [arch])
             self.assertEqual(pkgrepo.recipe(name, 'alpine')['arch'], [alpine])
+            self.assertEqual(pkgrepo.recipe(name, 'debian')['arch'], [debian])
             version = pkgrepo.pin(name)['orchard']
             self.assertEqual(pkgrepo.recipe(name)['version'], version + '-1')
             self.assertRegex(pkgrepo.recipe(name, 'alpine')['version'], rf'^{re.escape(version)}-r[0-9]+$')
+            self.assertEqual(pkgrepo.recipe(name, 'debian')['version'], version + '-1')
+
+    def test_every_debian_kernel_package_installs_the_repository_key_and_runs_boot_entries(self):
+        # apt refuses an index its keyring does not trust; the kernel package brings the keyring.
+        first = ROOT / 'packages/linux-orchard-apple-16k/debian'
+        self.assertTrue((ROOT / 'keys/orchardlinux-packages.gpg').is_file())
+        for directory in sorted((ROOT / 'packages').glob('linux-orchard-*/debian')):
+            text = (directory / 'recipe').read_text()
+            self.assertIn('install -Dm644 "$keys/orchardlinux-packages.gpg" '
+                          '"$pkgdir/usr/share/keyrings/orchardlinux-packages.gpg"', text, directory)
+            for script in ('postinst', 'prerm', 'triggers'):
+                self.assertEqual((directory / script).read_text(), (first / script).read_text(), directory)
+            for script in ('postinst', 'prerm'):
+                self.assertTrue((directory / script).stat().st_mode & 0o111, directory / script)
+        self.assertIn('/usr/lib/orchard/boot-entries sync', (first / 'postinst').read_text())
+        self.assertIn('/usr/lib/orchard/boot-entries save', (first / 'prerm').read_text())
+
+    def test_one_debian_kernel_package_per_system(self):
+        # Each conflicts with and replaces every other kernel package of its architecture.
+        for directory in sorted((ROOT / 'packages').glob('linux-orchard-*/debian')):
+            name = directory.parent.name
+            arch = pkgrepo.recipe(name, 'debian')['arch']
+            others = {other for other in pkgrepo.names('debian')
+                      if other.startswith('linux-orchard-') and other != name
+                      and pkgrepo.recipe(other, 'debian')['arch'] == arch}
+            text = pkgrepo.recipe(name, 'debian')['text']
+            for key in ('conflicts', 'replaces'):
+                found = re.search(rf'^{key}="(.*)"$', text, re.M).group(1)
+                self.assertEqual({word.strip() for word in found.split(',')} - {'wireless-regdb'}, others, (name, key))
 
     def test_every_alpine_kernel_package_installs_the_repository_key(self):
         # A system with orchard's kernel trusts the repository: apk refuses an index it does not trust.
@@ -701,7 +732,7 @@ class OrchardDev(unittest.TestCase):
     def test_the_dev_packages_replace_the_kernel_packages_on_both_bases(self):
         for platform in ('apple-16k', 'apple-4k', 'apple-armv7'):
             name = 'linux-orchard-dev-' + platform
-            self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine'])
+            self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine', 'debian'])
             self.assertEqual(pkgrepo.recipe(name)['arch'], pkgrepo.recipe('linux-orchard-' + platform)['arch'])
             arch = pkgrepo.recipe(name)['text']
             self.assertIn("provides=('linux-orchard' 'wireless-regdb')", arch)
@@ -721,6 +752,10 @@ class OrchardDev(unittest.TestCase):
         with mock.patch.object(pkgrepo, 'PACKAGES', self.packages):
             self.assertEqual(pkgrepo.recipe('linux-orchard-dev-apple-4k')['version'], '20991231.2359-1')
             self.assertEqual(pkgrepo.recipe('linux-orchard-dev-apple-4k', 'alpine')['version'], '20991231.2359-r0')
+            self.assertEqual(pkgrepo.recipe('linux-orchard-dev-apple-4k', 'debian')['version'], '20991231.2359-1')
+            text = pkgrepo.recipe('linux-orchard-dev-apple-armv7', 'debian')['text']
+            self.assertIn('_tag=dev-20991231.2359\n', text)
+            self.assertIn(hashlib.sha512(b'dev layer apple-armv7').hexdigest(), text)
             text = pkgrepo.recipe('linux-orchard-dev-apple-armv7', 'alpine')['text']
             self.assertIn('_tag=dev-20991231.2359\n', text)
             self.assertIn(hashlib.sha512(b'dev layer apple-armv7').hexdigest(), text)
@@ -1045,3 +1080,70 @@ class WebKitReleases(unittest.TestCase):
             pkgrepo.bump(SimpleNamespace(tag=None, repository=None, package=None))
             self.assertIn('failed=wpewebkit', github.read())
         self.assertIn('::error', out.getvalue())
+
+
+class Debian(unittest.TestCase):
+    PACKAGES = """Package: linux-orchard-apple-16k
+Version: 0.3.24-1
+Architecture: arm64
+Description: orchard's kernel
+ a second line: with a colon
+Filename: ./linux-orchard-apple-16k_0.3.24-1_arm64.deb
+Size: 7
+
+Package: linux-orchard-dev-apple-16k
+Version: 20261214.0605-1
+Filename: ./linux-orchard-dev-apple-16k_20261214.0605-1_arm64.deb
+
+"""
+
+    def test_a_flat_repository_is_a_release_per_architecture(self):
+        self.assertEqual(pkgrepo.tag('arm64', 'debian'), 'debian-arm64')
+        self.assertEqual(pkgrepo.index_name('debian'), 'Packages')
+        self.assertTrue(pkgrepo.server('armhf', 'debian').endswith('/releases/download/debian-armhf'))
+
+    def test_the_index_names_each_package_and_its_file(self):
+        self.assertEqual(pkgrepo.entries(self.PACKAGES.encode(), 'debian'), {
+            'linux-orchard-apple-16k': ('0.3.24-1', 'linux-orchard-apple-16k_0.3.24-1_arm64.deb'),
+            'linux-orchard-dev-apple-16k': ('20261214.0605-1', 'linux-orchard-dev-apple-16k_20261214.0605-1_arm64.deb')})
+
+    def test_merge_keeps_the_others_and_drops_what_has_no_recipe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old, new = Path(directory, 'old'), Path(directory, 'new')
+            old.write_text(self.PACKAGES + 'Package: gone\nVersion: 1-1\nFilename: ./gone_1-1_arm64.deb\n')
+            new.write_text('Package: linux-orchard-apple-16k\nVersion: 0.3.25-1\n'
+                           'Filename: ./linux-orchard-apple-16k_0.3.25-1_arm64.deb\n\n')
+            output = io.StringIO()
+            with mock.patch('sys.stdout', output):
+                pkgrepo.deb_merge(SimpleNamespace(old=str(old), new=str(new), drop=['gone']))
+        merged = pkgrepo.entries(output.getvalue().encode(), 'debian')
+        self.assertEqual(merged, {
+            'linux-orchard-apple-16k': ('0.3.25-1', 'linux-orchard-apple-16k_0.3.25-1_arm64.deb'),
+            'linux-orchard-dev-apple-16k': ('20261214.0605-1', 'linux-orchard-dev-apple-16k_20261214.0605-1_arm64.deb')})
+        # A kept package's entry stays as published, every field of it.
+        self.assertIn('Package: linux-orchard-dev-apple-16k\nVersion: 20261214.0605-1\n'
+                      'Filename: ./linux-orchard-dev-apple-16k_20261214.0605-1_arm64.deb\n', output.getvalue())
+
+    def test_record_finds_the_deb_and_keeps_release_kernels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            name = 'linux-orchard-apple-16k'
+            version = pkgrepo.recipe(name, 'debian')['version']
+            Path(directory, f'{name}_{version}_arm64.deb').write_bytes(b'deb')
+            built, kernels = Path(directory, 'built.json'), Path(directory, 'kernels.json')
+            pkgrepo.record(SimpleNamespace(state=str(built), names=[name], base='debian', repository='orchard',
+                                           files=directory, kernels=str(kernels)))
+            row = json.loads(built.read_text())[name]
+            self.assertEqual((row['file'], row['bytes'], row['sha256']),
+                             (f'{name}_{version}_arm64.deb', 3, hashlib.sha256(b'deb').hexdigest()))
+            self.assertIn(version, json.loads(kernels.read_text())[name])
+
+    def test_prune_takes_only_debs_of_neither_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            index = Path(directory, 'Packages')
+            index.write_text(self.PACKAGES)
+            output = io.StringIO()
+            with mock.patch('sys.stdout', output):
+                pkgrepo.prune(SimpleNamespace(base='debian', index=[str(index)], kept=None, assets=[
+                    'linux-orchard-apple-16k_0.3.24-1_arm64.deb', 'linux-orchard-apple-16k_0.3.23-1_arm64.deb',
+                    'Packages', 'InRelease', 'built.json']))
+        self.assertEqual(output.getvalue().split(), ['linux-orchard-apple-16k_0.3.23-1_arm64.deb'])

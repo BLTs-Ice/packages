@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Inside a Debian container (ci/publish starts it), in /work: apt's index of a
+# flat repository.
+#
+#   container-index-debian scan          Packages of the .deb files here, to .new-packages
+#   container-index-debian sign ARCH     Packages.gz, Release, InRelease and Release.gpg for
+#                                        Packages, signed with APT_KEY (the private half of
+#                                        keys/orchardlinux-packages.gpg); refuses another key
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get -qq update
+apt-get -qq install -y --no-install-recommends apt-utils gnupg >/dev/null
+case $1 in
+  scan)
+    shopt -s nullglob
+    debs=(*.deb)
+    if (( ${#debs[@]} )); then apt-ftparchive packages . > .new-packages; else : > .new-packages; fi
+    ;;
+  sign)
+    arch=$2
+    : "${APT_KEY:?container-index-debian: APT_KEY is not set}"
+    export GNUPGHOME
+    GNUPGHOME=$(mktemp -d)
+    printf '%s\n' "$APT_KEY" | gpg --batch --quiet --import
+    signing=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+    trusted=$(gpg --batch --with-colons --show-keys /repo/keys/orchardlinux-packages.gpg | awk -F: '$1 == "fpr" { print $10; exit }')
+    [[ -n $signing && $signing == "$trusted" ]] ||
+      { echo "container-index-debian: APT_KEY is not the key of keys/orchardlinux-packages.gpg" >&2; exit 1; }
+    # Release names only the index files: build it where nothing else is.
+    index=$(mktemp -d)
+    cp Packages "$index/"
+    gzip -9kn "$index/Packages"
+    (cd "$index" && apt-ftparchive \
+      -o APT::FTPArchive::Release::Origin=OrchardLinux \
+      -o APT::FTPArchive::Release::Label="Orchard packages" \
+      -o APT::FTPArchive::Release::Architectures="$arch" \
+      -o APT::FTPArchive::Release::Description="orchard's kernel and the platform's packages for Debian on Apple A-chip devices" \
+      release . > ../Release.new && mv ../Release.new Release)
+    gpg --batch --yes --local-user "$signing" --clearsign -o "$index/InRelease" "$index/Release"
+    gpg --batch --yes --local-user "$signing" --armor --detach-sign -o "$index/Release.gpg" "$index/Release"
+    cp "$index"/Packages.gz "$index"/Release "$index"/InRelease "$index"/Release.gpg .
+    ;;
+  *) echo "container-index-debian: scan or sign" >&2; exit 2 ;;
+esac

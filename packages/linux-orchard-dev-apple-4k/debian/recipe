@@ -1,0 +1,25 @@
+# orchard's dev kernel for apple-4k, for Debian: the platform layer of orchard's newest dev
+# build, unchanged, with the maintainer scripts and triggers that run boot-entries.
+# ci/container-build-debian builds it. `tools/pkgrepo bump` moves it to a new dev build.
+pkgname=linux-orchard-dev-apple-4k
+_tag=dev-20261214.0650
+_platform=apple-4k
+pkgver=20261214.0650
+pkgrel=1
+pkgdesc="orchard's dev Linux kernel, modules, device trees and initrd for Apple A7, A8 and A8X"
+url="https://github.com/OrchardLinux/orchard"
+arch="arm64"
+# One kernel package per system: they share the kernel's and the hardware defaults' files.
+# It carries the regulatory database.
+conflicts="linux-orchard-apple-16k, linux-orchard-apple-4k, linux-orchard-dev-apple-16k, wireless-regdb"
+replaces="linux-orchard-apple-16k, linux-orchard-apple-4k, linux-orchard-dev-apple-16k, wireless-regdb"
+provides="wireless-regdb"
+source="$url/releases/download/$_tag/platform-$_platform.tar.gz"
+sha512sum=4fc52bf54d821635df8bf7fbfd876ca3940a7d09d922b192c42c135b33421392c9fbf50ef91798fb1a9a0246def46b95ec106d6266d3f27e1ac5417258d2b3af
+
+package() {
+	# The layer's usr/ is the package.
+	cp -a "$srcdir"/usr "$pkgdir"/
+	# The repository's key (keys/ of this repository): a system with orchard's kernel trusts it.
+	install -Dm644 "$keys/orchardlinux-packages.gpg" "$pkgdir/usr/share/keyrings/orchardlinux-packages.gpg"
+}

@@ -3,11 +3,13 @@
 # files of the GitHub release repo-ARCH, pacman's `orchard-edge` (the -dev
 # twins, tools/pkgrepo members), the files of repo-edge-ARCH, and the apk
 # repository, the files of the release named ARCH (apk asks
-# SERVER/ARCH/APKINDEX.tar.gz). The only place that writes the indexes; the
+# SERVER/ARCH/APKINDEX.tar.gz), and the flat apt repositories, the files of
+# the releases debian-ARCH. The only place that writes the indexes; the
 # workflow runs one publish at a time.
 #
 #   ci/publish ARTIFACTS    ARTIFACTS/package-arch-ARCH-NAME/NAME-VERSION-ARCH.pkg.tar.zst
 #                           ARTIFACTS/package-alpine-ARCH-NAME/NAME-VERSION.apk
+#                           ARTIFACTS/package-debian-ARCH-NAME/NAME_VERSION_ARCH.deb
 #
 # Packages go up first and the index last, and the files of the index before
 # this one stay: a tablet that read the old index still finds its packages.
@@ -211,5 +213,76 @@ See the README."
     gh release delete-asset "$tag" "$asset" --yes
   done
   echo "Published to $tag: ${names[*]}"
+  rm -rf "$work"
+done
+
+# Debian: one flat apt repository per architecture, the release debian-ARCH
+# (sources: URIs .../releases/download/debian-ARCH/, Suites ./). Its index is
+# signed with ORCHARD_APT_KEY, the private half of keys/orchardlinux-packages.gpg,
+# which every kernel package installs as /usr/share/keyrings/orchardlinux-packages.gpg.
+for arch in arm64 armhf; do
+  shopt -s nullglob
+  packages=("$artifacts"/package-debian-"$arch"-*/*.deb)
+  shopt -u nullglob
+  tag=debian-$arch
+  drop=()
+  if gh release view "$tag" >/dev/null 2>&1; then
+    probe=$(mktemp -d)
+    gh release download "$tag" --pattern Packages --dir "$probe" 2>/dev/null || true
+    mapfile -t drop < <(python3 "$repo/tools/pkgrepo" dropped --base debian "$probe/Packages")
+    rm -rf "$probe"
+  fi
+  (( ${#packages[@]} + ${#drop[@]} )) || continue
+  : "${ORCHARD_APT_KEY:?publish: ORCHARD_APT_KEY (the private half of keys/orchardlinux-packages.gpg) is not set}"
+  if ! gh release view "$tag" >/dev/null 2>&1; then
+    gh release create "$tag" --latest=false --title "Package repository: Debian $arch" --notes \
+"The apt repository for Debian on $arch. Not a release to download by hand: apt reads it.
+
+    # /etc/apt/sources.list.d/orchard.sources
+    Types: deb
+    URIs: https://github.com/$GH_REPO/releases/download/$tag/
+    Suites: ./
+    Signed-By: /usr/share/keyrings/orchardlinux-packages.gpg
+
+See the README."
+  fi
+  work=$(mktemp -d)
+  mkdir "$work/old" "$work/new"
+  for file in Packages built.json kernels.json; do
+    gh release download "$tag" --pattern "$file" --dir "$work/old" 2>/dev/null || true
+  done
+  [[ ! -f $work/old/built.json ]] || cp "$work/old/built.json" "$work/new/built.json"
+  [[ ! -f $work/old/kernels.json ]] || cp "$work/old/kernels.json" "$work/new/kernels.json"
+  (( ! ${#packages[@]} )) || cp "${packages[@]}" "$work/new/"
+  names=()
+  for package in "${packages[@]}"; do
+    directory=$(basename "$(dirname "$package")")
+    names+=("${directory#package-debian-"$arch"-}")
+  done
+  "$here/container" debian-arm64 -v "$repo:/repo:ro" -v "$work/new:/work" -w /work -- bash /repo/ci/container-index-debian scan
+  sudo chown -R "$(id -u):$(id -g)" "$work/new"
+  old=()
+  [[ ! -f $work/old/Packages ]] || old=(--old "$work/old/Packages")
+  python3 "$repo/tools/pkgrepo" deb-merge "${old[@]}" --new "$work/new/.new-packages" --drop "${drop[@]}" > "$work/new/Packages"
+  rm "$work/new/.new-packages"
+  "$here/container" debian-arm64 -v "$repo:/repo:ro" -v "$work/new:/work" -w /work -e APT_KEY="$ORCHARD_APT_KEY" \
+    -- bash /repo/ci/container-index-debian sign "$arch"
+  sudo chown -R "$(id -u):$(id -g)" "$work/new"
+  python3 "$repo/tools/pkgrepo" record --base debian --files "$work/new" --kernels "$work/new/kernels.json" "$work/new/built.json" "${names[@]}"
+  shopt -s nullglob
+  debs=("$work"/new/*.deb)
+  shopt -u nullglob
+  (( ! ${#debs[@]} )) || gh release upload "$tag" --clobber "${debs[@]}"
+  # The index last: apt that read the one before still finds its packages.
+  index=("$work"/new/{Packages,Packages.gz,Release,InRelease,Release.gpg,built.json})
+  [[ ! -f $work/new/kernels.json ]] || index+=("$work/new/kernels.json")
+  gh release upload "$tag" --clobber "${index[@]}"
+  mapfile -t assets < <(gh release view "$tag" --json assets --jq '.assets[].name')
+  mapfile -t stale < <(python3 "$repo/tools/pkgrepo" prune --base debian --kept "$work/new/kernels.json" \
+    --index "$work/new/Packages" "$work/old/Packages" --assets "${assets[@]}")
+  for asset in "${stale[@]}"; do
+    gh release delete-asset "$tag" "$asset" --yes
+  done
+  echo "Published to $tag: ${names[*]}${drop[*]:+; removed: ${drop[*]}}"
   rm -rf "$work"
 done

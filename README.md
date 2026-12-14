@@ -10,10 +10,11 @@ from it, updated by the system's ordinary update. It builds none of them.
 
 Packages are built **per base**, not per distribution. A package's directory
 holds one recipe per base it is built for: `arch/` for Arch Linux ARM
-(pacman: `aarch64`, `armv7h`; omarchy-a) and `alpine/` for Alpine (apk:
-`aarch64`, `armv7`; minimal-linux). Each base has its own published
-repository. Most packages are Arch-only today; orchard's kernel packages are
-built for both.
+(pacman: `aarch64`, `armv7h`; omarchy-a), `alpine/` for Alpine (apk:
+`aarch64`, `armv7`; Minimal Alpine) and `debian/` for Debian (dpkg: `arm64`,
+`armhf`; the Debian system). Each base has its own published repository. Most
+packages are Arch-only today; orchard's kernel packages are built for all
+three.
 
 ## Packages
 
@@ -131,6 +132,25 @@ kernel package: removing every kernel package removes it too.
 apk asks for `SERVER/ARCH/APKINDEX.tar.gz`, so each architecture's apk
 repository is the release named after it (`aarch64`, `armv7`).
 
+On Debian each architecture has a flat apt repository, the release
+`debian-ARCH` (`debian-arm64`, `debian-armhf`), signed with the key in
+`keys/orchardlinux-packages.gpg`. apt refuses an index that key did not sign.
+The Debian system lists it from the start; by hand:
+
+```sh
+wget -O /usr/share/keyrings/orchardlinux-packages.gpg \
+  https://raw.githubusercontent.com/OrchardLinux/packages/main/keys/orchardlinux-packages.gpg
+cat > /etc/apt/sources.list.d/orchard.sources <<SOURCES
+Types: deb
+URIs: https://github.com/OrchardLinux/packages/releases/download/debian-$(dpkg --print-architecture)/
+Suites: ./
+Signed-By: /usr/share/keyrings/orchardlinux-packages.gpg
+SOURCES
+apt update
+```
+
+orchard's kernel packages install the keyring too.
+
 **The edge channel.** A tablet on Omarchy A's edge channel (`omarchy-channel-set
 edge`, which comes with omarchy-a) lists `[orchard-edge]` after `[orchard]`
 and installs the twins:
@@ -185,6 +205,8 @@ packages/NAME-dev/            a -dev twin of [orchard-edge]: "twin" in source.js
 packages/NAME/patches/        changes to the source, for every base
 packages/NAME/arch/           the Arch recipe (PKGBUILD) and its files
 packages/NAME/alpine/         the Alpine recipe (APKBUILD) and its scripts
+packages/NAME/debian/         the Debian recipe (recipe: plain shell, ci/container-build-debian) and its
+                              maintainer scripts and triggers
 packages/NAME/tests/          tests of the patches; the recipe's check() runs them
 packages/NAME/ios/package.json  an iOS package: the source release and each .deb's checksum
 ci/                           the build container and the build, publish and install-check scripts
@@ -212,13 +234,14 @@ branch its first pin was taken from). Still pinned to a commit until their
 first release: Mesa (OrchardLinux/mesa has no release) and folio-touch
 (OrchardLinux/folio needs a version tag newer than 0.4.0).
 
-**orchard's kernels.** `linux-orchard-PLATFORM` has an Arch and an Alpine
-recipe that fetch an orchard release's `platform-PLATFORM.tar.gz` (pinned by
-checksum) and install it unchanged, with the pacman hooks, or the apk scripts
-and trigger, that run the layer's `/usr/lib/orchard/boot-entries`. Plain
-makepkg and abuild build them; nothing is compiled. Their version is orchard's
-(`0.4.0-1`, Alpine `0.4.0-r0`). A release of orchard is a new pkgver and
-checksum in both recipes, which one command writes from the release's assets
+**orchard's kernels.** `linux-orchard-PLATFORM` has an Arch, an Alpine and a
+Debian recipe that fetch an orchard release's `platform-PLATFORM.tar.gz`
+(pinned by checksum) and install it unchanged, with the pacman hooks, the apk
+scripts and trigger, or the dpkg maintainer scripts and triggers, that run the
+layer's `/usr/lib/orchard/boot-entries`. Plain makepkg, abuild and dpkg-deb
+build them; nothing is compiled. Their version is orchard's (`0.4.0-1`, Alpine
+`0.4.0-r0`, Debian `0.4.0-1`). A release of orchard is a new pkgver and
+checksum in every recipe, which one command writes from the release's assets
 (it never moves them back to an older release):
 
 ```sh
@@ -228,7 +251,7 @@ tools/pkgrepo orchard-release v0.4.0
 **orchard's dev kernels.** `linux-orchard-dev-PLATFORM` has the same recipes,
 fetching `platform-PLATFORM.tar.gz` of orchard's newest dev build (a
 pre-release `dev-YYYYMMDD.HHMM`; source.json `"dev"`), whose stamp is the
-version (`20261208.1432-1`, Alpine `20261208.1432-r0`). `tools/pkgrepo bump`
+version (`20261208.1432-1`, Alpine `20261208.1432-r0`, Debian `20261208.1432-1`). `tools/pkgrepo bump`
 (so *Follow sources*) moves them to the newest dev build only where its layer
 differs from the pinned one: a dev build that changed no kernel, initrd or
 hardware defaults builds nothing. By hand: `tools/pkgrepo orchard-dev
@@ -314,16 +337,22 @@ are kept, older ones removed. Then a fresh Arch Linux ARM container per
 architecture installs Arch's `labwc`, `wlroots0.20` and `mesa`, adds
 `[orchard]`, and has to end up with every package of the repository installed
 from it and a clean `pacman -Dk`. A fresh Alpine container per architecture
-does the same with the apk repository. The kernel packages, which conflict,
+does the same with the apk repository, and a fresh Debian container per
+architecture with the apt repository. The kernel packages, which conflict,
 go one at a time, and on those containers, which the Orchard installer did not
 set up, their hooks have to leave `/boot` and `/usr/lib/modules` alone. apk
 indexes are signed with `ORCHARD_APK_KEY`, the private half of `keys/*.rsa.pub`
 (docs/signing.md); every publish signs an index again that carries another
-key's signature, and the Alpine containers trust only that key.
+key's signature, and the Alpine containers trust only that key. apt indexes
+(`Release`, `InRelease`, `Release.gpg`) are signed with `ORCHARD_APT_KEY`, the
+private half of `keys/orchardlinux-packages.gpg`; the Debian containers trust
+only that key.
 
 **Builders.** GitHub's free arm64 runners. Alpine packages build with abuild in
 Alpine's official image (the release minimal-linux uses), `armv7` in its
-32-bit mode. `aarch64` builds in a pinned Arch
+32-bit mode. Debian packages build with dpkg-deb in Debian's official image,
+both architectures in its arm64 container: nothing of the package runs while
+it is built. `aarch64` builds in a pinned Arch
 Linux ARM image; `armv7h` in Arch Linux ARM's official ARMv7 root, run by the
 runner's 64-bit kernel in 32-bit mode, or under qemu-arm on the runners whose
 CPU has no 32-bit mode. WebKit's `armv7h` build compiles with the runner's own
@@ -344,6 +373,7 @@ Locally, on an arm64 Linux host with Docker, or a Mac with Podman's VM:
 ```sh
 ci/build-package arch labwc aarch64 1:0.20.2-1                    # package in out/
 ci/build-package alpine linux-orchard-apple-16k aarch64 0.3.1-r0
+ci/build-package debian linux-orchard-apple-armv7 armhf 0.3.24-1
 python3 -m unittest discover -s tests
 ```
 

@@ -1,0 +1,5 @@
+# A kernel, its initrd or device trees, the boot splash or the script changed
+# (this package's or another's): postinst runs boot-entries sync.
+interest-noawait /usr/lib/modules
+interest-noawait /usr/share/orchard
+interest-noawait /usr/lib/orchard

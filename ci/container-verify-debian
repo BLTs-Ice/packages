@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Inside a fresh Debian container: what a Debian system does. The repository
+# is added as the Debian root lists it (orchard.sources, the key from keys/)
+# and every package of it has to install; apt refuses an index the key did not
+# sign. orchard's kernel packages conflict with each other and go one at a
+# time; on a system the Orchard installer did not set up (no
+# /etc/orchard/boot-entry) their scripts and triggers write and keep nothing.
+set -euo pipefail
+: "${ORCHARD_ARCH:?}" "${ORCHARD_SERVER:?}"
+export DEBIAN_FRONTEND=noninteractive
+keyring=/usr/share/keyrings/orchardlinux-packages.gpg
+install -Dm644 /repo/keys/orchardlinux-packages.gpg "$keyring"
+cat > /etc/apt/sources.list.d/orchard.sources <<SOURCES
+Types: deb
+URIs: $ORCHARD_SERVER/debian-$ORCHARD_ARCH/
+Suites: ./
+Signed-By: $keyring
+SOURCES
+apt-get -qq update
+# The repository's index as apt fetched it (apt may keep it compressed).
+# shellcheck disable=SC2016 # apt's own $(FILENAME), not the shell's
+list=$(apt-get indextargets --format '$(FILENAME)' 'Created-By: Packages' | grep -F "_debian-${ORCHARD_ARCH}_._Packages")
+mapfile -t names < <(/usr/lib/apt/apt-helper cat-file "$list" | sed -n 's/^Package: //p' | sort -u)
+(( ${#names[@]} ))
+ours=() kernels=()
+for name in "${names[@]}"; do
+  case $name in linux-orchard-*) kernels+=("$name") ;; *) ours+=("$name") ;; esac
+done
+(( ! ${#ours[@]} )) || apt-get -qq install -y "${ours[@]}"
+for name in "${kernels[@]}"; do
+  apt-get -qq install -y "$name"
+  dpkg-query -W -f '${Status}\n' "$name" | grep -qx 'install ok installed'
+  # The kernel package brings the repository's key: a system with orchard's kernel trusts it.
+  dpkg-query -S "$keyring" | grep -q "^$name:"
+  if [[ -x /usr/lib/orchard/boot-entries ]]; then
+    dpkg-query -S /usr/lib/orchard/boot-entries | grep -q "^$name:"
+    /usr/lib/orchard/boot-entries sync | grep -q 'nothing to do'
+  fi
+  [[ ! -e /boot/loader ]]
+  apt-get -qq purge -y "$name"
+  # Removed with the package; the next one comes from the same repository.
+  install -Dm644 /repo/keys/orchardlinux-packages.gpg "$keyring"
+  [[ ! -e /usr/lib/modules/.orchard-saved ]]
+  if ls /usr/lib/modules/*/.orchard-kept >/dev/null 2>&1; then echo "$name kept a kernel" >&2; exit 1; fi
+done
+echo "Verified debian $ORCHARD_ARCH: ${names[*]}"

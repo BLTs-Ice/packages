@@ -19,6 +19,8 @@
   pkgrepo prune [--base B] --index DB... --assets FILE...
                                       which published package files no given index names any more
   pkgrepo files --base B INDEX        the package files an index names, one per line
+  pkgrepo deb-merge --new NEW [--old OLD] [--drop NAME...]
+                                      apt's Packages: NEW's packages and OLD's others, less the dropped
   pkgrepo apk-signer INDEX            the key an apk index is signed with (nothing if unsigned)
   pkgrepo apk-unsign INDEX            an apk index without its signature, in place, to sign it again
   pkgrepo orchard-release VERSION     the kernel packages to orchard's release VERSION (pkgver, checksums);
@@ -32,7 +34,8 @@
                                       the packages a published repository holds, one per line
 
 Standard library only. Recipes are per base: packages/NAME/arch/PKGBUILD
-(Arch Linux ARM, pacman) and packages/NAME/alpine/APKBUILD (Alpine, apk). They
+(Arch Linux ARM, pacman), packages/NAME/alpine/APKBUILD (Alpine, apk) and
+packages/NAME/debian/recipe (Debian, dpkg: ci/container-build-debian). They
 state pkgname, pkgver, pkgrel (and epoch) and arch as plain assignments; they
 are read here without a shell.
 
@@ -88,7 +91,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ROOT / 'packages'
 # Each base: its recipe in a package's directory and the architectures it publishes.
 BASES = {'arch': {'recipe': 'arch/PKGBUILD', 'arches': ('aarch64', 'armv7h')},
-         'alpine': {'recipe': 'alpine/APKBUILD', 'arches': ('aarch64', 'armv7')}}
+         'alpine': {'recipe': 'alpine/APKBUILD', 'arches': ('aarch64', 'armv7')},
+         'debian': {'recipe': 'debian/recipe', 'arches': ('arm64', 'armhf')}}
 ARCHES = BASES['arch']['arches']
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY', 'OrchardLinux/packages')
 # The sets below name packages; a -dev twin builds as its package does (settings_name).
@@ -119,7 +123,9 @@ REPOSITORIES = ('orchard', EDGE)
 def tag(arch, base='arch', repository='orchard'):
     """The release that holds one repository: repo-ARCH, [orchard-edge]'s repo-edge-ARCH. apk asks for
     SERVER/ARCH/APKINDEX.tar.gz, so an apk repository is the release named after its architecture,
-    below .../releases/download."""
+    below .../releases/download. A Debian repository is a flat apt repository: debian-ARCH."""
+    if base == 'debian':
+        return f'debian-{arch}'
     if base != 'arch':
         return arch
     return f'repo-{arch}' if repository == 'orchard' else f'repo-edge-{arch}'
@@ -183,6 +189,10 @@ def recipe(name, base='arch'):
         if epoch:
             fail(f'{name}: an APKBUILD has no epoch')
         fields['version'] = f'{fields["pkgver"]}-r{fields["pkgrel"]}'
+    elif base == 'debian':
+        if epoch:
+            fail(f'{name}: a Debian recipe has no epoch')
+        fields['version'] = f'{fields["pkgver"]}-{fields["pkgrel"]}'
     else:
         fields['version'] = f'{epoch}{fields["pkgver"]}-{fields["pkgrel"]}'
     fields['text'] = text
@@ -257,8 +267,15 @@ def fetch(url, *, token=True, binary=True, headers=False):
 
 
 def entries(data, base='arch'):
-    """An index's packages: {name: (version, file name)}. pacman's orchard.db, or apk's APKINDEX.tar.gz."""
+    """An index's packages: {name: (version, file name)}. pacman's orchard.db, apk's APKINDEX.tar.gz, or
+    apt's Packages."""
     found = {}
+    if base == 'debian':
+        for block in data.decode().split('\n\n'):
+            fields = dict(line.split(': ', 1) for line in block.splitlines() if ': ' in line and not line[0].isspace())
+            if 'Package' in fields and 'Version' in fields and 'Filename' in fields:
+                found[fields['Package']] = (fields['Version'], fields['Filename'].rsplit('/', 1)[-1])
+        return found
     if base == 'alpine':
         # A signed APKINDEX is the signature's tar, then the index's, one gzip stream each.
         with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data)), ignore_zeros=True) as archive:
@@ -279,7 +296,7 @@ def entries(data, base='arch'):
 
 
 def index_name(base='arch', repository='orchard'):
-    return f'{repository}.db' if base == 'arch' else 'APKINDEX.tar.gz'
+    return {'arch': f'{repository}.db', 'alpine': 'APKINDEX.tar.gz', 'debian': 'Packages'}[base]
 
 
 def published(arch, base='arch', repository='orchard'):
@@ -508,7 +525,8 @@ def record(args):
             # The file, so an installer can check a package it downloads (apk's index has no SHA-256).
             # An epoch's ':' is '.' in the file's name (ci/container-build), as the index names it.
             filed = built['version'].replace(':', '.')
-            pattern = f'{name}-{filed}.apk' if args.base == 'alpine' else f'{name}-{filed}-*.pkg.tar.zst'
+            pattern = {'alpine': f'{name}-{filed}.apk', 'debian': f'{name}_{filed}_*.deb'}.get(
+                args.base, f'{name}-{filed}-*.pkg.tar.zst')
             found = sorted(Path(args.files).glob(pattern))
             if len(found) != 1:
                 fail(f'{name}: {len(found)} files match {pattern} in {args.files}')
@@ -867,7 +885,8 @@ def prune(args):
     if args.kept and Path(args.kept).is_file():
         keep |= {row['file'] for versions in json.loads(Path(args.kept).read_text()).values() for row in versions.values()}
     for asset in args.assets:
-        package = '.pkg.tar.' in asset if args.base == 'arch' else asset.endswith('.apk')
+        package = {'arch': '.pkg.tar.' in asset, 'alpine': asset.endswith('.apk'),
+                   'debian': asset.endswith('.deb')}[args.base]
         if package and asset.removesuffix('.sig') not in keep:
             print(asset)
 
@@ -888,6 +907,21 @@ def members(args):
 def files(args):
     for _, filename in sorted(entries(Path(args.index).read_bytes(), args.base).values()):
         print(filename)
+
+
+def deb_merge(args):
+    """apt's new Packages: the stanzas of NEW (the packages built now), and of OLD those of every other
+    package that is not dropped. The old index's packages stay published, so nothing is downloaded again."""
+    def stanzas(path):
+        text = Path(path).read_text() if path and Path(path).is_file() else ''
+        for block in text.split('\n\n'):
+            name = re.search(r'^Package: (.+)$', block, re.M)
+            if name:
+                yield name.group(1), block.strip('\n')
+    new = dict(stanzas(args.new))
+    kept = {name: block for name, block in stanzas(args.old) if name not in new and name not in args.drop}
+    merged = {**kept, **new}
+    sys.stdout.write(''.join(merged[name] + '\n\n' for name in sorted(merged)))
 
 
 SIGNATURE = '.SIGN.RSA.'
@@ -980,7 +1014,7 @@ def orchard_move(version, kernels):
                 fail(f'{name}: the {base} recipe does not name the old {key} once')
             text = text.replace(source[key], updated[key])
             text = re.sub(r'^pkgver=.*$', 'pkgver=' + version, text, flags=re.M)
-            text = re.sub(r'^pkgrel=.*$', 'pkgrel=' + ('1' if base == 'arch' else '0'), text, flags=re.M)
+            text = re.sub(r'^pkgrel=.*$', 'pkgrel=' + ('0' if base == 'alpine' else '1'), text, flags=re.M)
             built['path'].write_text(text)
         (PACKAGES / name / 'source.json').write_text(json.dumps(updated, indent=2) + '\n')
         print(f'{name}: orchard {source["orchard"]} -> {version}')
@@ -1047,7 +1081,7 @@ def orchard_dev_follow(kernels, tag=None):
                 fail(f'{name}: the {base} recipe does not name the old {key} once')
             text = text.replace(source[key], updated[key])
             for pattern, value in ((r'^_tag=.*$', '_tag=' + tag), (r'^pkgver=.*$', 'pkgver=' + version),
-                                   (r'^pkgrel=.*$', 'pkgrel=' + ('1' if base == 'arch' else '0'))):
+                                   (r'^pkgrel=.*$', 'pkgrel=' + ('0' if base == 'alpine' else '1'))):
                 text, count = re.subn(pattern, value, text, flags=re.M)
                 if count != 1:
                     fail(f'{name}: the {base} recipe has no single line for {pattern}')
@@ -1261,6 +1295,11 @@ def main():
         sub = commands.add_parser(command)
         sub.add_argument('index')
         sub.set_defaults(run=run)
+    sub = commands.add_parser('deb-merge')
+    sub.add_argument('--old', help='the published Packages')
+    sub.add_argument('--new', required=True, help='Packages of the packages built now')
+    sub.add_argument('--drop', nargs='*', default=[], help='packages whose recipe is gone')
+    sub.set_defaults(run=deb_merge)
     sub = commands.add_parser('orchard-release')
     sub.add_argument('version')
     sub.set_defaults(run=orchard_release)

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Inside the Debian build container (ci/build-package starts it): build one
+# package from its Debian recipe (packages/NAME/debian/recipe) with dpkg-deb.
+#
+#   /repo    this repository, read-only
+#   /out     receives NAME_VERSION_ARCH.deb
+#
+#   container-build-debian NAME VERSION ARCH     ARCH: arm64 or armhf
+#
+# A recipe is plain shell, as a PKGBUILD or APKBUILD: pkgname, pkgver, pkgrel,
+# pkgdesc, url, arch, the control fields depends, conflicts, replaces and
+# provides (Debian's syntax), one source URL and its sha512sum, and a package()
+# function that fills $pkgdir from the unpacked source in $srcdir ($keys: this
+# repository's keys/). The maintainer scripts and triggers beside the recipe
+# (preinst, postinst, prerm, postrm, triggers) go into the package as they are.
+# Nothing in the package runs here, so one arm64 container builds every
+# architecture.
+# shellcheck disable=SC2034,SC2154 # the recipe sets what this reads, and reads what this sets
+set -euo pipefail
+package=$1 version=$2 target=$3
+export DEBIAN_FRONTEND=noninteractive
+apt-get -qq update
+apt-get -qq install -y --no-install-recommends ca-certificates curl >/dev/null
+
+recipes=/repo/packages/$package/debian
+work=$(mktemp -d)
+srcdir=$work/src pkgdir=$work/pkg keys=/repo/keys
+mkdir -p "$srcdir" "$pkgdir/DEBIAN"
+# shellcheck source=/dev/null
+. "$recipes/recipe"
+[[ $pkgname == "$package" ]] || { echo "the recipe builds $pkgname, not $package" >&2; exit 1; }
+[[ $pkgver-$pkgrel == "$version" ]] || { echo "the recipe is $pkgver-$pkgrel, not $version" >&2; exit 1; }
+[[ " $arch " == *" $target "* ]] || { echo "the recipe does not build for $target" >&2; exit 1; }
+
+curl -fsSL --retry 3 --max-time 600 -o "$work/source" "$source"
+echo "$sha512sum  $work/source" | sha512sum -c - >/dev/null
+tar -xf "$work/source" -C "$srcdir"
+package
+# Everything is root's in the package, whoever unpacked it here.
+chown -R 0:0 "$pkgdir"
+
+field() { [[ -z $2 ]] || printf '%s: %s\n' "$1" "$2"; }
+{
+  field Package "$pkgname"
+  field Version "$version"
+  field Architecture "$target"
+  field Maintainer "OrchardLinux packages <https://github.com/OrchardLinux/packages>"
+  field Installed-Size "$(du -sk --exclude=DEBIAN "$pkgdir" | cut -f1)"
+  field Depends "${depends:-}"
+  field Conflicts "${conflicts:-}"
+  field Replaces "${replaces:-}"
+  field Provides "${provides:-}"
+  field Section "${section:-kernel}"
+  field Priority optional
+  field Homepage "$url"
+  field Description "$pkgdesc"
+} > "$pkgdir/DEBIAN/control"
+for script in preinst postinst prerm postrm; do
+  [[ ! -f $recipes/$script ]] || install -m755 "$recipes/$script" "$pkgdir/DEBIAN/$script"
+done
+[[ ! -f $recipes/triggers ]] || install -m644 "$recipes/triggers" "$pkgdir/DEBIAN/triggers"
+
+file=/out/${package}_${version}_${target}.deb
+dpkg-deb --root-owner-group -Zxz --build "$pkgdir" "$file" >/dev/null
+dpkg-deb --info "$file" >/dev/null
+echo "Built $(basename "$file") ($(stat -c %s "$file") bytes)"

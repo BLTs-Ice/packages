@@ -22,6 +22,30 @@ Replacing the key: generate a new one straight into the secret
 remove the old file from `keys/`, push. Tablets need the new public key
 before the next publish (the old one can stay in their `/etc/apk/keys`).
 
+## Debian (apt): signed
+
+Each flat apt repository (`debian-arm64`, `debian-armhf`) is signed with one
+OpenPGP key (ed25519, signing only). Its public half is
+`keys/orchardlinux-packages.gpg`; Debian systems trust it as
+`/usr/share/keyrings/orchardlinux-packages.gpg` (`Signed-By:` in their
+`orchard.sources`), which every kernel package installs. Its private half is
+the secret `ORCHARD_APT_KEY`, which only CI holds: it was generated straight
+into the secret and exists nowhere else.
+
+- `ci/publish` (`ci/container-index-debian`) signs `Release` as `InRelease`
+  and `Release.gpg`, and refuses to run with a key other than the one in
+  `keys/`.
+- The packages themselves are not signed, as in Debian: apt checks each one
+  against the SHA-256 in the signed index.
+- `ci/container-verify-debian` trusts only `keys/orchardlinux-packages.gpg`.
+
+Replacing the key: generate a new one in a scratch keyring, pipe its armored
+secret key into the secret (`gh secret set ORCHARD_APT_KEY --repo
+OrchardLinux/packages`), export its public key (`gpg --export`) to
+`keys/orchardlinux-packages.gpg`, delete the scratch keyring, push. Systems
+need the new keyring before the next publish: a kernel package update brings
+it.
+
 ## Arch Linux ARM (pacman)
 
 The pacman repository is published unsigned today. This is what is left to
