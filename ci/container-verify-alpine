@@ -1,5 +1,5 @@
 #!/bin/sh
-# Inside a fresh Alpine container: what a minimal-linux tablet does. The
+# Inside a fresh Alpine container: what a Minimal Alpine tablet does. The
 # repository is added to Alpine's and every package of it has to install.
 # orchard's kernel packages conflict
 # with each other and go one at a time; on a system the Orchard installer did
