@@ -100,6 +100,23 @@ to `main` publishes every changed version at once, so when merging, rename
   It needs a kernel that swaps out shared GPU buffers (the dev kernels
   since 2026-12-12); with an older one nothing changes (Chris Durham).
 
+### ladybird 2026.12.13-5
+
+- WebGL games keep the screen updating while they draw: Ladybird no longer
+  stops its compositor until each WebGL frame is finished on the GPU, and a
+  page that draws faster than the GPU can no longer pile up frames that hold
+  the screen still for seconds (OrchardLinux/ladybird#4, #5).
+
+### ladybird 2026.12.13-4
+
+- WebAssembly runs much faster on the tablets whose processors lack the newer
+  ARM atomic instructions (A9, A10): Ladybird's WebAssembly JIT now works on
+  them, where before every module ran in the slower interpreter
+  (OrchardLinux/ladybird#2).
+- WebGL pages (games, 3D) show every frame they draw, without a copy per frame,
+  and on tablets with 2 GiB of RAM or less Ladybird no longer keeps an idle
+  spare page process (about 18 MiB) (OrchardLinux/ladybird#3).
+
 ### ladybird 2026.12.13-3
 
 - Web pages that use WebAssembly run on the iPad 6 and the other tablets
