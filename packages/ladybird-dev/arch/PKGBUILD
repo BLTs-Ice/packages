@@ -12,7 +12,7 @@
 # integration in /usr. Built against the system's Qt, so Qt's platform theme
 # (qtengine) reaches it.
 pkgname=ladybird-dev
-pkgver=2026.12.13.99412.gc12c8f985dc
+pkgver=2026.12.13.99421.gcb133f4da4d
 pkgrel=1
 pkgdesc='Truly independent web browser, with touch input and the desktop theme'
 arch=('aarch64')
@@ -47,9 +47,9 @@ backup=('etc/xdg/Ladybird/Settings.json')
 # The build's own flags (as the AUR's ladybird-git): makepkg's would change
 # what is compiled from the build that was tested.
 options=('!lto' '!debug' '!buildflags')
-_commit=c12c8f985dc4003d782ef103cbb514563da9b923
+_commit=cb133f4da4d6be72cf0f98452f36784aa7253259
 source=("ladybird-${_commit}.tar.gz::https://codeload.github.com/OrchardLinux/ladybird/tar.gz/${_commit}")
-sha256sums=('0129f897b541a001c862d0593b42e421af77ce23f1f4efda167c6f6b45317a10')
+sha256sums=('29700e63a6e9584ef3992f36f10ebd53f18a34527648fd061e9fc363a402f278')
 
 prepare() {
   cd "ladybird-${_commit}"
