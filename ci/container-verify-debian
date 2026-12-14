@@ -8,6 +8,10 @@
 set -euo pipefail
 : "${ORCHARD_ARCH:?}" "${ORCHARD_SERVER:?}"
 export DEBIAN_FRONTEND=noninteractive
+# The repository is HTTPS, as on GitHub: apt needs the CA certificates every
+# Debian root carries, which Debian's container image leaves out.
+apt-get -qq update
+apt-get -qq install -y --no-install-recommends ca-certificates >/dev/null
 keyring=/usr/share/keyrings/orchardlinux-packages.gpg
 install -Dm644 /repo/keys/orchardlinux-packages.gpg "$keyring"
 cat > /etc/apt/sources.list.d/orchard.sources <<SOURCES
