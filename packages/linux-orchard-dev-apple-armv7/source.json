@@ -1,8 +1,8 @@
 {
   "repository": "OrchardLinux/orchard",
-  "dev": "dev-20261214.1120",
-  "pkgver": "20261214.1120",
+  "dev": "dev-20261214.1207",
+  "pkgver": "20261214.1207",
   "asset": "platform-apple-armv7.tar.gz",
-  "sha256": "23a4d185b6661def1559d02f476269f233e4bad7a3c1e82a8966570e25a340bd",
-  "sha512": "ec3831c291b8bece8251ed08f168492c0aa64808bffacf8a4f29b5215f3d8751853daa92aee4ca06ed74d04d13749d95bab6a57648b548ed695abba65557469b"
+  "sha256": "28f220b4b092cbabf9ebbef495ae1eebe93714f4ae99ba7501bc5ff48e534602",
+  "sha512": "1671644f7074b03aa10403426915622c69bc5950e5952c8e1aa1780f4dd12dd5f14e1a9fdd65c458d8a788eaffae39e3b89f505c46cf0e966c2e1ceb51a7fea5"
 }
