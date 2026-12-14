@@ -6,12 +6,12 @@
 
 pkgname=linux-orchard-apple-4k
 _platform=apple-4k
-pkgver=0.4.2
+pkgver=0.4.3
 pkgrel=1
 pkgdesc="orchard's Linux kernel, modules, device trees and initrd for Apple A7, A8 and A8X"
 arch=('aarch64')
 url='https://github.com/OrchardLinux/orchard'
-license=('GPL-2.0-only' 'ISC')
+license=('GPL-2.0-only' 'ISC' 'GPL-3.0-or-later' 'MIT' 'BSD-3-Clause')
 # One platform per system: the platforms' packages share the hardware defaults.
 provides=('linux-orchard' 'wireless-regdb')
 conflicts=('linux-orchard' 'wireless-regdb')
@@ -20,7 +20,7 @@ source=("platform-${_platform}-${pkgver}.tar.gz::${url}/releases/download/v${pkg
         '05-orchard-boot-entries-save.hook'
         '95-orchard-boot-entries.hook')
 noextract=("platform-${_platform}-${pkgver}.tar.gz")
-sha256sums=('f2a74538a12534ea02703623041a50f9ba5e1868a853678f732111ac68395878'
+sha256sums=('1953257ade5b8ca3a1b11def919b934125a499acb667be6fb034660b3cb62c37'
             'e8933219691a50afe1d6943fae2df044a2c2fc3017b507f1a4e704cf0842615b'
             'fcc8693f613532d57e20f01512413b5572498af863b794750b4dd6fcff28ca2c')
 

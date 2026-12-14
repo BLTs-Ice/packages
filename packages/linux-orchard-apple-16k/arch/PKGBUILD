@@ -6,12 +6,12 @@
 
 pkgname=linux-orchard-apple-16k
 _platform=apple-16k
-pkgver=0.4.2
+pkgver=0.4.3
 pkgrel=1
 pkgdesc="orchard's Linux kernel, modules, device trees and initrd for Apple A9 and later (16 KiB pages)"
 arch=('aarch64')
 url='https://github.com/OrchardLinux/orchard'
-license=('GPL-2.0-only' 'ISC')
+license=('GPL-2.0-only' 'ISC' 'GPL-3.0-or-later' 'MIT' 'BSD-3-Clause')
 # One platform per system: the platforms' packages share the hardware defaults.
 provides=('linux-orchard' 'wireless-regdb')
 conflicts=('linux-orchard' 'wireless-regdb')
@@ -20,7 +20,7 @@ source=("platform-${_platform}-${pkgver}.tar.gz::${url}/releases/download/v${pkg
         '05-orchard-boot-entries-save.hook'
         '95-orchard-boot-entries.hook')
 noextract=("platform-${_platform}-${pkgver}.tar.gz")
-sha256sums=('bf77dd570c7b90315a23effaa1aef6ced6fcb7228782173310f2d50322caf2df'
+sha256sums=('ee226d95d730b3921f4317b69d31dbe1151294cd37085d8c86b2ff7f21618942'
             'e8933219691a50afe1d6943fae2df044a2c2fc3017b507f1a4e704cf0842615b'
             'fcc8693f613532d57e20f01512413b5572498af863b794750b4dd6fcff28ca2c')
 
