@@ -6,7 +6,7 @@
 
 pkgname=linux-orchard-apple-armv7
 _platform=apple-armv7
-pkgver=0.3.24
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="orchard's Linux kernel, modules, device trees and initrd for Apple 32-bit SoCs (A5 to A6X)"
 arch=('armv7h')
@@ -20,7 +20,7 @@ source=("platform-${_platform}-${pkgver}.tar.gz::${url}/releases/download/v${pkg
         '05-orchard-boot-entries-save.hook'
         '95-orchard-boot-entries.hook')
 noextract=("platform-${_platform}-${pkgver}.tar.gz")
-sha256sums=('5f99784804f54bf6e4faf0142fba5dad3ca8040d61cb2b352437c7e2e683f0c7'
+sha256sums=('89c77e850b8aea11dc30b120707cfe89410fd3dca9de458174d43780d7f590ff'
             'e8933219691a50afe1d6943fae2df044a2c2fc3017b507f1a4e704cf0842615b'
             'fcc8693f613532d57e20f01512413b5572498af863b794750b4dd6fcff28ca2c')
 

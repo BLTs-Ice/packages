@@ -5,7 +5,7 @@
 # and checksum (`tools/pkgrepo orchard-release VERSION` writes both).
 pkgname=linux-orchard-apple-16k
 _platform=apple-16k
-pkgver=0.3.24
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="orchard's Linux kernel, modules, device trees and initrd for Apple A9 and later (16 KiB pages)"
 url="https://github.com/OrchardLinux/orchard"
@@ -16,7 +16,7 @@ conflicts="linux-orchard-apple-4k, linux-orchard-dev-apple-16k, linux-orchard-de
 replaces="linux-orchard-apple-4k, linux-orchard-dev-apple-16k, linux-orchard-dev-apple-4k, wireless-regdb"
 provides="wireless-regdb"
 source="$url/releases/download/v$pkgver/platform-$_platform.tar.gz"
-sha512sum=aca9b65d54de0bcd64a52eb4c68ce43e774ba5962485d139932c5b2070997be14f1132cdb92a6744c8c51237dd94d674d832cb2ea3aa98b365f4720741d3edc5
+sha512sum=04227585bc941e640d5a0e2f040b0ff2730ed60dbb99890830bb939c0540ce04da63ac872f2ecf83e4156d50a05db2531110e56dcc77c006b8cee21271fe55e8
 
 package() {
 	# The layer's usr/ is the package.
