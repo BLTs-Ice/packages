@@ -26,6 +26,15 @@ to `main` publishes every changed version at once, so when merging, rename
   ordinary `apt upgrade`, and its boot entries follow each update, keeping
   the previous kernel as the fallback, as on Arch and Alpine.
 
+### linux-orchard-apple-16k, -apple-4k 0.4.0-1 and their -dev twins (Fedora, new)
+
+- orchard's kernel for Fedora: the 64-bit kernel packages are now also
+  published as Fedora packages, in a signed dnf repository (`aarch64`; Fedora
+  has no 32-bit ARM). A Fedora Remix system on an iPad or iPhone gets kernel
+  updates with its ordinary `dnf upgrade`, and its boot entries follow each
+  update, keeping the previous kernel as the fallback, as on Arch, Alpine and
+  Debian.
+
 ### wlroots0.20 1:0.20.2-9
 
 - A fullscreen app gets more of the GPU on the A7 to A10: when its window

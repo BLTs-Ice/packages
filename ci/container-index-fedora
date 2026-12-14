@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Inside a Fedora container (ci/publish starts it), in /work: dnf's index of a
+# repository whose index and packages are two releases (tools/pkgrepo tag).
+#
+#   container-index-fedora ARCH BASEURL NAME...
+#       signs NAME... (the .rpm files built now; the others are signed already)
+#       with RPM_KEY, the private half of keys/orchardlinux-packages-rpm.asc
+#       (refuses another key), writes the index of every .rpm here to
+#       /work/repodata (repomd.xml, primary, filelists, other: plain names,
+#       gzip; each package located at BASEURL, the release of the packages)
+#       and signs repomd.xml as repomd.xml.asc.
+set -euo pipefail
+arch=$1 baseurl=$2
+shift 2
+output=$(dnf -y --setopt=install_weak_deps=False install rpm-sign createrepo_c gnupg2 2>&1) ||
+  { echo "$output" >&2; exit 1; }
+: "${RPM_KEY:?container-index-fedora: RPM_KEY is not set}"
+export GNUPGHOME
+GNUPGHOME=$(mktemp -d)
+printf '%s\n' "$RPM_KEY" | gpg --batch --quiet --import
+signing=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+trusted=$(gpg --batch --with-colons --show-keys /repo/keys/orchardlinux-packages-rpm.asc | awk -F: '$1 == "fpr" { print $10; exit }')
+[[ -n $signing && $signing == "$trusted" ]] ||
+  { echo "container-index-fedora: RPM_KEY is not the key of keys/orchardlinux-packages-rpm.asc" >&2; exit 1; }
+# Checked as a Fedora system checks them: with the public key alone.
+keyring=$(mktemp -d)
+rpmkeys --root "$keyring" --import /repo/keys/orchardlinux-packages-rpm.asc
+for name in "$@"; do
+  shopt -s nullglob
+  files=("$name"-*."$arch".rpm)
+  shopt -u nullglob
+  file=
+  for candidate in "${files[@]}"; do
+    [[ $(rpm -qp --qf '%{NAME}' "$candidate") != "$name" ]] || file=$candidate
+  done
+  [[ -n $file ]] || { echo "container-index-fedora: no $name package here" >&2; exit 1; }
+  rpmsign --define "_openpgp_sign_id $signing" --define "_gpg_name $signing" --addsign "$file" >/dev/null
+  rpmkeys --root "$keyring" --checksig "$file" | grep -q ': digests signatures OK$' ||
+    { rpmkeys --root "$keyring" --checksig -v "$file" >&2; exit 1; }
+done
+rm -rf repodata
+createrepo_c --quiet --simple-md-filenames --no-database --general-compress-type=gz --baseurl "${baseurl%/}/" .
+gpg --batch --yes --local-user "$signing" --armor --detach-sign -o repodata/repomd.xml.asc repodata/repomd.xml

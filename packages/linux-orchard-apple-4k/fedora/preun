@@ -1,0 +1,6 @@
+# Before rpm removes orchard's kernel (not on an upgrade, which pretrans covers: there the
+# new files are already in place): keep its modules aside as the fallback entry.
+if [ "$1" -eq 0 ]; then
+	[ ! -x /usr/lib/orchard/boot-entries ] || /usr/lib/orchard/boot-entries save
+fi
+exit 0

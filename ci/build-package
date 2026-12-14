@@ -2,7 +2,7 @@
 # Build one package of one base for one architecture into out/. Needs Docker
 # or Podman; with CCACHE=1 the compiler cache is kept in .ccache/.
 #
-#   ci/build-package BASE PACKAGE ARCH VERSION      BASE: arch, alpine or debian
+#   ci/build-package BASE PACKAGE ARCH VERSION      BASE: arch, alpine, debian or fedora
 #
 # A build outside CI (a distribution's local image build) may set:
 #   OUT=DIR         receives the package instead of out/
@@ -60,6 +60,9 @@ fi
 if [[ $base == debian ]]; then
   # dpkg-deb runs nothing of the package: the arm64 container builds every architecture's.
   exec "$here/container" debian-arm64 "${mounts[@]}" -- bash /repo/ci/container-build-debian "$package" "$version" "$arch"
+fi
+if [[ $base == fedora ]]; then
+  exec "$here/container" "fedora-$arch" "${mounts[@]}" -- bash /repo/ci/container-build-fedora "$package" "$version" "$arch"
 fi
 
 # What the recipe's builds are like (tools/pkgrepo traits): {"ccache": …, "keep_build": …}.

@@ -103,6 +103,7 @@ jobs:
             out/*.pkg.tar.zst
             out/*.apk
             out/*.deb
+            out/*.rpm
           compression-level: 0
           if-no-files-found: error
           retention-days: 2
@@ -146,15 +147,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # ORCHARD_SIGNING_KEY: not set yet, pacman's repository is unsigned (docs/signing.md). ORCHARD_APK_KEY,
-          # ORCHARD_APT_KEY: required (apt's only when Debian packages are published).
+          # ORCHARD_APT_KEY, ORCHARD_RPM_KEY: required (apt's only when Debian packages are published, rpm's when Fedora's).
           ORCHARD_SIGNING_KEY: ${{ secrets.ORCHARD_SIGNING_KEY }}
           ORCHARD_APK_KEY: ${{ secrets.ORCHARD_APK_KEY }}
           ORCHARD_APT_KEY: ${{ secrets.ORCHARD_APT_KEY }}
+          ORCHARD_RPM_KEY: ${{ secrets.ORCHARD_RPM_KEY }}
           DROPS: ${{ needs.plan.outputs.any != 'true' && 'true' || 'false' }}
         run: |
           mkdir -p artifacts
           ci/publish artifacts
-          if [[ -n $(find artifacts \( -name '*.pkg.tar.*' -o -name '*.apk' -o -name '*.deb' \) -print -quit) || $DROPS == true ]]; then
+          if [[ -n $(find artifacts \( -name '*.pkg.tar.*' -o -name '*.apk' -o -name '*.deb' -o -name '*.rpm' \) -print -quit) || $DROPS == true ]]; then
             echo published=true >> "$GITHUB_OUTPUT"
           fi
   publish-ios:

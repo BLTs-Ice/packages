@@ -69,7 +69,8 @@ class Recipes(unittest.TestCase):
                                                ('apple-4k', 'aarch64', 'aarch64', 'arm64'),
                                                ('apple-armv7', 'armv7h', 'armv7', 'armhf')):
             name = 'linux-orchard-' + platform
-            self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine', 'debian'])
+            # Fedora has no 32-bit ARM (it ended armhfp with Fedora 37).
+            self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine', 'debian'] + ([] if 'armv7' in platform else ['fedora']))
             self.assertEqual(pkgrepo.recipe(name)['arch'], [arch])
             self.assertEqual(pkgrepo.recipe(name, 'alpine')['arch'], [alpine])
             self.assertEqual(pkgrepo.recipe(name, 'debian')['arch'], [debian])
@@ -77,6 +78,34 @@ class Recipes(unittest.TestCase):
             self.assertEqual(pkgrepo.recipe(name)['version'], version + '-1')
             self.assertRegex(pkgrepo.recipe(name, 'alpine')['version'], rf'^{re.escape(version)}-r[0-9]+$')
             self.assertEqual(pkgrepo.recipe(name, 'debian')['version'], version + '-1')
+            if 'armv7' not in platform:
+                self.assertEqual(pkgrepo.recipe(name, 'fedora')['arch'], ['aarch64'])
+                self.assertEqual(pkgrepo.recipe(name, 'fedora')['version'], version + '-1')
+
+    def test_every_fedora_kernel_package_installs_the_repository_key_and_runs_boot_entries(self):
+        # dnf refuses an index or package its key did not sign; the kernel package brings the key.
+        first = ROOT / 'packages/linux-orchard-apple-16k/fedora'
+        self.assertTrue((ROOT / 'keys/orchardlinux-packages-rpm.asc').is_file())
+        directories = sorted((ROOT / 'packages').glob('linux-orchard-*/fedora'))
+        self.assertEqual(len(directories), 4)
+        for directory in directories:
+            text = (directory / 'recipe').read_text()
+            self.assertIn('install -Dm644 "$keys/orchardlinux-packages-rpm.asc" '
+                          '"$pkgdir/etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux"', text, directory)
+            for script in ('pretrans.lua', 'preun', 'posttrans', 'filetriggerin'):
+                self.assertEqual((directory / script).read_text(), (first / script).read_text(), directory)
+        self.assertIn('rpm.execute("/usr/lib/orchard/boot-entries", "save")', (first / 'pretrans.lua').read_text())
+        self.assertIn('/usr/lib/orchard/boot-entries save', (first / 'preun').read_text())
+        for script in ('posttrans', 'filetriggerin'):
+            self.assertIn('/usr/lib/orchard/boot-entries sync', (first / script).read_text())
+
+    def test_one_fedora_kernel_package_per_system(self):
+        names = [name for name in pkgrepo.names('fedora') if name.startswith('linux-orchard-')]
+        for name in names:
+            text = pkgrepo.recipe(name, 'fedora')['text']
+            found = re.search(r'^conflicts="(.*)"$', text, re.M).group(1)
+            self.assertEqual({word.strip() for word in found.split(',')}, set(names) - {name}, name)
+            self.assertIn('\nobsoletes="wireless-regdb"\nprovides="wireless-regdb"\n', text, name)
 
     def test_every_debian_kernel_package_installs_the_repository_key_and_runs_boot_entries(self):
         # apt refuses an index its keyring does not trust; the kernel package brings the keyring.
@@ -459,6 +488,9 @@ class Orchard(unittest.TestCase):
             pkgrepo.orchard_release(mock.Mock(version='v9.1.0'))
             self.assertEqual(pkgrepo.recipe('linux-orchard-apple-4k')['version'], '9.1.0-1')
             self.assertEqual(pkgrepo.recipe('linux-orchard-apple-4k', 'alpine')['version'], '9.1.0-r0')
+            self.assertEqual(pkgrepo.recipe('linux-orchard-apple-4k', 'debian')['version'], '9.1.0-1')
+            self.assertEqual(pkgrepo.recipe('linux-orchard-apple-4k', 'fedora')['version'], '9.1.0-1')
+            self.assertIn(hashlib.sha512(b'layer apple-4k').hexdigest(), pkgrepo.recipe('linux-orchard-apple-4k', 'fedora')['text'])
             pin = pkgrepo.pin('linux-orchard-apple-armv7')
             self.assertEqual(pin['sha512'], hashlib.sha512(b'layer apple-armv7').hexdigest())
             self.assertIn(pin['sha512'], pkgrepo.recipe('linux-orchard-apple-armv7', 'alpine')['text'])
@@ -732,7 +764,7 @@ class OrchardDev(unittest.TestCase):
     def test_the_dev_packages_replace_the_kernel_packages_on_both_bases(self):
         for platform in ('apple-16k', 'apple-4k', 'apple-armv7'):
             name = 'linux-orchard-dev-' + platform
-            self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine', 'debian'])
+            self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine', 'debian'] + ([] if 'armv7' in platform else ['fedora']))
             self.assertEqual(pkgrepo.recipe(name)['arch'], pkgrepo.recipe('linux-orchard-' + platform)['arch'])
             arch = pkgrepo.recipe(name)['text']
             self.assertIn("provides=('linux-orchard' 'wireless-regdb')", arch)
@@ -753,6 +785,10 @@ class OrchardDev(unittest.TestCase):
             self.assertEqual(pkgrepo.recipe('linux-orchard-dev-apple-4k')['version'], '20991231.2359-1')
             self.assertEqual(pkgrepo.recipe('linux-orchard-dev-apple-4k', 'alpine')['version'], '20991231.2359-r0')
             self.assertEqual(pkgrepo.recipe('linux-orchard-dev-apple-4k', 'debian')['version'], '20991231.2359-1')
+            self.assertEqual(pkgrepo.recipe('linux-orchard-dev-apple-4k', 'fedora')['version'], '20991231.2359-1')
+            text = pkgrepo.recipe('linux-orchard-dev-apple-16k', 'fedora')['text']
+            self.assertIn('_tag=dev-20991231.2359\n', text)
+            self.assertIn(hashlib.sha512(b'dev layer apple-16k').hexdigest(), text)
             text = pkgrepo.recipe('linux-orchard-dev-apple-armv7', 'debian')['text']
             self.assertIn('_tag=dev-20991231.2359\n', text)
             self.assertIn(hashlib.sha512(b'dev layer apple-armv7').hexdigest(), text)
@@ -1147,3 +1183,84 @@ Filename: ./linux-orchard-dev-apple-16k_20261214.0605-1_arm64.deb
                     'linux-orchard-apple-16k_0.3.24-1_arm64.deb', 'linux-orchard-apple-16k_0.3.23-1_arm64.deb',
                     'Packages', 'InRelease', 'built.json']))
         self.assertEqual(output.getvalue().split(), ['linux-orchard-apple-16k_0.3.23-1_arm64.deb'])
+
+
+def primary(packages):
+    """dnf's primary.xml.gz as createrepo_c writes it, with the packages' absolute xml:base."""
+    rows = ''.join(f"""<package type="rpm">
+  <name>{name}</name>
+  <arch>aarch64</arch>
+  <version epoch="0" ver="{ver}" rel="{rel}"/>
+  <location xml:base="https://github.com/OrchardLinux/packages/releases/download/fedora-aarch64-rpms/" href="{name}-{ver}-{rel}.aarch64.rpm"/>
+</package>
+""" for name, ver, rel in packages)
+    return gzip.compress(f"""<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="{len(packages)}">
+{rows}</metadata>
+""".encode())
+
+
+class Fedora(unittest.TestCase):
+    PACKAGES = [('linux-orchard-apple-16k', '0.4.0', '1'), ('linux-orchard-dev-apple-16k', '20261214.0605', '1')]
+
+    def test_the_index_and_the_packages_are_two_releases(self):
+        # dnf asks BASEURL/repodata/repomd.xml: BASEURL .../download/fedora-aarch64/ is the index release's.
+        self.assertEqual(pkgrepo.tag('aarch64', 'fedora'), 'fedora-aarch64/repodata')
+        self.assertEqual(pkgrepo.rpm_tag('aarch64'), 'fedora-aarch64-rpms')
+        self.assertEqual(pkgrepo.index_name('fedora'), 'primary.xml.gz')
+        self.assertTrue(pkgrepo.server('aarch64', 'fedora').endswith('/releases/download/fedora-aarch64/repodata'))
+        self.assertEqual(pkgrepo.BASES['fedora']['arches'], ('aarch64',))
+
+    def test_the_index_names_each_package_and_its_file(self):
+        self.assertEqual(pkgrepo.entries(primary(self.PACKAGES), 'fedora'), {
+            'linux-orchard-apple-16k': ('0.4.0-1', 'linux-orchard-apple-16k-0.4.0-1.aarch64.rpm'),
+            'linux-orchard-dev-apple-16k': ('20261214.0605-1', 'linux-orchard-dev-apple-16k-20261214.0605-1.aarch64.rpm')})
+
+    def test_files_lists_the_packages_publish_keeps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            index = Path(directory, 'primary.xml.gz')
+            index.write_bytes(primary(self.PACKAGES))
+            output = io.StringIO()
+            with mock.patch('sys.stdout', output):
+                pkgrepo.files(SimpleNamespace(base='fedora', index=str(index), other=['linux-orchard-apple-16k']))
+        self.assertEqual(output.getvalue().split(), ['linux-orchard-dev-apple-16k-20261214.0605-1.aarch64.rpm'])
+
+    def test_record_finds_the_rpm_and_keeps_release_kernels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            name = 'linux-orchard-apple-16k'
+            version = pkgrepo.recipe(name, 'fedora')['version']
+            Path(directory, f'{name}-{version}.aarch64.rpm').write_bytes(b'rpm')
+            built, kernels = Path(directory, 'built.json'), Path(directory, 'kernels.json')
+            pkgrepo.record(SimpleNamespace(state=str(built), names=[name], base='fedora', repository='orchard',
+                                           files=directory, kernels=str(kernels)))
+            row = json.loads(built.read_text())[name]
+            self.assertEqual((row['file'], row['bytes'], row['sha256']),
+                             (f'{name}-{version}.aarch64.rpm', 3, hashlib.sha256(b'rpm').hexdigest()))
+            self.assertIn(version, json.loads(kernels.read_text())[name])
+
+    def test_prune_takes_only_rpms_of_neither_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            index = Path(directory, 'primary.xml.gz')
+            index.write_bytes(primary(self.PACKAGES))
+            output = io.StringIO()
+            with mock.patch('sys.stdout', output):
+                pkgrepo.prune(SimpleNamespace(base='fedora', index=[str(index)], kept=None, assets=[
+                    'linux-orchard-apple-16k-0.4.0-1.aarch64.rpm', 'linux-orchard-apple-16k-0.3.24-1.aarch64.rpm']))
+        self.assertEqual(output.getvalue().split(), ['linux-orchard-apple-16k-0.3.24-1.aarch64.rpm'])
+
+    def test_an_empty_repository_builds_every_kernel_package_and_verifies_it(self):
+        def published(arch, base='arch', repository='orchard'):
+            return {} if base == 'fedora' else {name: pkgrepo.recipe(name, base)['version']
+                                                 for name in pkgrepo.names(base, repository)
+                                                 if arch in pkgrepo.recipe(name, base)['arch']}
+        with mock.patch.object(pkgrepo, 'published', published), mock.patch.object(pkgrepo, 'state', lambda *a, **k: {}), \
+                mock.patch('sys.stdout', io.StringIO()) as output, mock.patch('sys.stderr', io.StringIO()), \
+                mock.patch.dict('os.environ', {'GITHUB_OUTPUT': ''}):
+            pkgrepo.plan(SimpleNamespace(package=None))
+        result = dict(line.split('=', 1) for line in output.getvalue().splitlines() if not line.startswith('Recipes '))
+        builds = json.loads(result['matrix'])['include'] + json.loads(result['matrix2'])['include']
+        self.assertEqual(sorted((b['package'], b['arch']) for b in builds if b['base'] == 'fedora'), [
+            ('linux-orchard-apple-16k', 'aarch64'), ('linux-orchard-apple-4k', 'aarch64'),
+            ('linux-orchard-dev-apple-16k', 'aarch64'), ('linux-orchard-dev-apple-4k', 'aarch64')])
+        self.assertEqual([b for b in builds if b['base'] != 'fedora'], [])
+        self.assertIn({'base': 'fedora', 'arch': 'aarch64'}, json.loads(result['targets']))

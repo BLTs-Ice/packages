@@ -46,6 +46,35 @@ OrchardLinux/packages`), export its public key (`gpg --export`) to
 need the new keyring before the next publish: a kernel package update brings
 it.
 
+## Fedora (rpm, dnf): signed
+
+The dnf repository (index release `fedora-aarch64/repodata`, packages
+`fedora-aarch64-rpms`) is signed with one OpenPGP key (RSA 4096, signing
+only: what rpm 6 and Sequoia on current Fedora accept everywhere). Its public
+half is `keys/orchardlinux-packages-rpm.asc`; Fedora systems trust it as
+`/etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux` (`gpgkey=` in their
+`orchard.repo`), which every kernel package installs. Its private half is the
+secret `ORCHARD_RPM_KEY`, which only CI holds: it was generated straight into
+the secret, in a container's memory, and exists nowhere else.
+
+- `ci/publish` (`ci/container-index-fedora`) signs every package it
+  publishes (`rpmsign`, checked with the public key alone) and `repomd.xml`
+  (`repomd.xml.asc`), and refuses to run with a key other than the one in
+  `keys/`. Packages already published keep their signature.
+- `ci/container-verify-fedora` trusts only that key for the repository
+  (`gpgcheck=1`, `repo_gpgcheck=1`) and checks that each installed package
+  carries its signature.
+- Fedora's rpm enforces signatures on every install (`%_pkgverify_level`
+  `all`): `rpm -i` of a kernel package into a root needs the key imported
+  there first (`rpmkeys --root ROOT --import KEY`).
+
+Replacing the key: generate a new one in a throwaway keyring (a container's
+tmpfs), pipe its armored secret key into the secret (`gh secret set
+ORCHARD_RPM_KEY --repo OrchardLinux/packages`), export its public key
+(`gpg --armor --export`) to `keys/orchardlinux-packages-rpm.asc`, push, then
+raise every Fedora package's `pkgrel` so each is signed again. Systems need
+the new key before the next publish: a kernel package update brings it.
+
 ## Arch Linux ARM (pacman)
 
 The pacman repository is published unsigned today. This is what is left to

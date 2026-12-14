@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the published repository of one base and architecture in a fresh container.
 #
-#   ci/verify-install BASE ARCH       BASE: arch, alpine or debian
+#   ci/verify-install BASE ARCH       BASE: arch, alpine, debian or fedora
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 base=$1 arch=$2
@@ -13,6 +13,10 @@ if [[ $base == alpine ]]; then
 elif [[ $base == debian ]]; then
   "$here/container" "debian-$arch" -v "$(dirname "$here"):/repo:ro" -e ORCHARD_SERVER="$download" \
     -- bash /repo/ci/container-verify-debian
+elif [[ $base == fedora ]]; then
+  # dnf asks BASEURL/repodata/repomd.xml: the index is the release fedora-ARCH/repodata.
+  "$here/container" "fedora-$arch" -v "$(dirname "$here"):/repo:ro" -e ORCHARD_SERVER="$download" \
+    -- bash /repo/ci/container-verify-fedora
 else
   "$here/container" "$arch" -v "$(dirname "$here"):/repo:ro" -e ORCHARD_SERVER_BASE="$download" \
     -- bash /repo/ci/container-verify

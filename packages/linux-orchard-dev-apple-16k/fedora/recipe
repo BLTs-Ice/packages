@@ -1,0 +1,26 @@
+# orchard's dev kernel for apple-16k, for Fedora: the platform layer of orchard's newest dev
+# build, unchanged, with the scriptlets and file triggers that run boot-entries.
+# ci/container-build-fedora builds it. `tools/pkgrepo bump` moves it to a new dev build.
+pkgname=linux-orchard-dev-apple-16k
+_tag=dev-20261214.1120
+_platform=apple-16k
+pkgver=20261214.1120
+pkgrel=1
+pkgdesc="orchard's dev Linux kernel, modules, device trees and initrd for Apple A9 and later (16 KiB pages)"
+url="https://github.com/OrchardLinux/orchard"
+arch="aarch64"
+license="GPL-2.0-only AND ISC"
+# One kernel package per system: they share the kernel's and the hardware defaults' files.
+conflicts="linux-orchard-apple-16k, linux-orchard-apple-4k, linux-orchard-dev-apple-4k"
+# It carries the regulatory database: it takes the place of Fedora's wireless-regdb.
+obsoletes="wireless-regdb"
+provides="wireless-regdb"
+source="$url/releases/download/$_tag/platform-$_platform.tar.gz"
+sha512sum=642dbed59b12268b52cde2dd35f9687c47006e05eee2340abac89447cbb1b4612e75060d04fe507c23dbf0cde9384521d77d9abcc7569719ec90ec079cbf0dcf
+
+package() {
+	# The layer's usr/ is the package.
+	cp -a "$srcdir"/usr "$pkgdir"/
+	# The repository's key (keys/ of this repository): a system with orchard's kernel trusts it.
+	install -Dm644 "$keys/orchardlinux-packages-rpm.asc" "$pkgdir/etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux"
+}

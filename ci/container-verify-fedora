@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Inside a fresh Fedora container: what a Fedora Remix system does. The
+# repository is added as the root lists it (/etc/yum.repos.d/orchard.repo, the
+# key from keys/) and every package of it has to install from it alone; dnf
+# refuses an index (repo_gpgcheck) or a package (gpgcheck) the key did not
+# sign. orchard's kernel packages conflict with each other and go one at a
+# time; on a system the Orchard installer did not set up (no
+# /etc/orchard/boot-entry) their scriptlets and file triggers write and keep
+# nothing.
+set -euo pipefail
+: "${ORCHARD_ARCH:?}" "${ORCHARD_SERVER:?}"
+# The repository is HTTPS, as on GitHub: dnf needs the CA certificates every Fedora root carries.
+[[ ${ORCHARD_SERVER%%:*} != https ]] || rpm -q --quiet ca-certificates
+key=/etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux
+install -Dm644 /repo/keys/orchardlinux-packages-rpm.asc "$key"
+cat > /etc/yum.repos.d/orchard.repo <<REPO
+[orchard]
+name=Orchard packages
+baseurl=$ORCHARD_SERVER/fedora-\$basearch/
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file://$key
+REPO
+# Only this repository, so that each package installs from it alone; one it cannot read (an index
+# its key did not sign) fails the check instead of being skipped.
+# The key's ID as rpm names it: the key alone in a scratch database.
+scratch=$(mktemp -d)
+rpmkeys --root "$scratch" --import "$key"
+signer=$(rpm --root "$scratch" -q --qf '%{VERSION}\n' gpg-pubkey)
+[[ -n $signer && $signer != *$'\n'* ]]
+rm -rf "$scratch"
+dnf=(dnf -y -q --repo=orchard --setopt=skip_if_unavailable=False)
+listed=$("${dnf[@]}" repoquery --qf '%{name}\n')
+mapfile -t names < <(sort -u <<<"$listed" | grep .)
+(( ${#names[@]} ))
+ours=() kernels=()
+for name in "${names[@]}"; do
+  case $name in linux-orchard-*) kernels+=("$name") ;; *) ours+=("$name") ;; esac
+done
+(( ! ${#ours[@]} )) || "${dnf[@]}" install "${ours[@]}"
+for name in "${kernels[@]}"; do
+  "${dnf[@]}" install "$name"
+  rpm -q "$name" >/dev/null
+  # Signed by the repository's key (dnf checked it: gpgcheck), the one key rpm trusts here.
+  rpm -q --qf '%{RSAHEADER:pgpsig}\n' "$name" | grep -qi "key id [0-9a-f]*${signer: -8}\$"
+  # The kernel package brings the repository's key: a system with orchard's kernel trusts it.
+  rpm -qf "$key" | grep -q "^$name-"
+  if [[ -x /usr/lib/orchard/boot-entries ]]; then
+    rpm -qf /usr/lib/orchard/boot-entries | grep -q "^$name-"
+    /usr/lib/orchard/boot-entries sync | grep -q 'nothing to do'
+  fi
+  [[ ! -e /boot/loader ]]
+  "${dnf[@]}" remove "$name"
+  if rpm -q --quiet "$name"; then echo "$name is still installed" >&2; exit 1; fi
+  # Removed with the package; the next one comes from the same repository.
+  install -Dm644 /repo/keys/orchardlinux-packages-rpm.asc "$key"
+  [[ ! -e /usr/lib/modules/.orchard-saved ]]
+  if ls /usr/lib/modules/*/.orchard-kept >/dev/null 2>&1; then echo "$name kept a kernel" >&2; exit 1; fi
+  if ls -d /usr/lib/modules/*/ >/dev/null 2>&1; then echo "$name left $(ls -d /usr/lib/modules/*/)" >&2; exit 1; fi
+done
+echo "Verified fedora $ORCHARD_ARCH: ${names[*]}"

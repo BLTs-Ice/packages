@@ -18,7 +18,8 @@
                                       raise pkgrel: same source, built again
   pkgrepo prune [--base B] --index DB... --assets FILE...
                                       which published package files no given index names any more
-  pkgrepo files --base B INDEX        the package files an index names, one per line
+  pkgrepo files --base B INDEX [--except NAME...]
+                                      the package files an index names, one per line (not NAME's)
   pkgrepo deb-merge --new NEW [--old OLD] [--drop NAME...]
                                       apt's Packages: NEW's packages and OLD's others, less the dropped
   pkgrepo apk-signer INDEX            the key an apk index is signed with (nothing if unsigned)
@@ -35,7 +36,8 @@
 
 Standard library only. Recipes are per base: packages/NAME/arch/PKGBUILD
 (Arch Linux ARM, pacman), packages/NAME/alpine/APKBUILD (Alpine, apk) and
-packages/NAME/debian/recipe (Debian, dpkg: ci/container-build-debian). They
+packages/NAME/debian/recipe (Debian, dpkg: ci/container-build-debian) and
+packages/NAME/fedora/recipe (Fedora, rpm: ci/container-build-fedora). They
 state pkgname, pkgver, pkgrel (and epoch) and arch as plain assignments; they
 are read here without a shell.
 
@@ -85,6 +87,7 @@ import tarfile
 import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,7 +95,9 @@ PACKAGES = ROOT / 'packages'
 # Each base: its recipe in a package's directory and the architectures it publishes.
 BASES = {'arch': {'recipe': 'arch/PKGBUILD', 'arches': ('aarch64', 'armv7h')},
          'alpine': {'recipe': 'alpine/APKBUILD', 'arches': ('aarch64', 'armv7')},
-         'debian': {'recipe': 'debian/recipe', 'arches': ('arm64', 'armhf')}}
+         'debian': {'recipe': 'debian/recipe', 'arches': ('arm64', 'armhf')},
+         # Fedora has no 32-bit ARM: it ended armhfp with Fedora 37.
+         'fedora': {'recipe': 'fedora/recipe', 'arches': ('aarch64',)}}
 ARCHES = BASES['arch']['arches']
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY', 'OrchardLinux/packages')
 # The sets below name packages; a -dev twin builds as its package does (settings_name).
@@ -123,12 +128,25 @@ REPOSITORIES = ('orchard', EDGE)
 def tag(arch, base='arch', repository='orchard'):
     """The release that holds one repository: repo-ARCH, [orchard-edge]'s repo-edge-ARCH. apk asks for
     SERVER/ARCH/APKINDEX.tar.gz, so an apk repository is the release named after its architecture,
-    below .../releases/download. A Debian repository is a flat apt repository: debian-ARCH."""
+    below .../releases/download. A Debian repository is a flat apt repository: debian-ARCH.
+
+    dnf asks BASEURL/repodata/repomd.xml, and a release's files have no directories: a Fedora
+    repository's index (repodata, built.json, kernels.json) is the release tagged fedora-ARCH/repodata,
+    with BASEURL .../releases/download/fedora-ARCH/, and its packages are the release fedora-ARCH-rpms
+    (rpm_tag), which the index names by an absolute xml:base. No release is tagged fedora-ARCH: that tag
+    could not exist beside fedora-ARCH/repodata."""
     if base == 'debian':
         return f'debian-{arch}'
+    if base == 'fedora':
+        return f'fedora-{arch}/repodata'
     if base != 'arch':
         return arch
     return f'repo-{arch}' if repository == 'orchard' else f'repo-edge-{arch}'
+
+
+def rpm_tag(arch):
+    """The release that holds a Fedora repository's packages."""
+    return f'fedora-{arch}-rpms'
 
 
 def server(arch, base='arch', repository='orchard'):
@@ -189,9 +207,9 @@ def recipe(name, base='arch'):
         if epoch:
             fail(f'{name}: an APKBUILD has no epoch')
         fields['version'] = f'{fields["pkgver"]}-r{fields["pkgrel"]}'
-    elif base == 'debian':
+    elif base in ('debian', 'fedora'):
         if epoch:
-            fail(f'{name}: a Debian recipe has no epoch')
+            fail(f'{name}: a {base.capitalize()} recipe has no epoch')
         fields['version'] = f'{fields["pkgver"]}-{fields["pkgrel"]}'
     else:
         fields['version'] = f'{epoch}{fields["pkgver"]}-{fields["pkgrel"]}'
@@ -267,9 +285,17 @@ def fetch(url, *, token=True, binary=True, headers=False):
 
 
 def entries(data, base='arch'):
-    """An index's packages: {name: (version, file name)}. pacman's orchard.db, apk's APKINDEX.tar.gz, or
-    apt's Packages."""
+    """An index's packages: {name: (version, file name)}. pacman's orchard.db, apk's APKINDEX.tar.gz,
+    apt's Packages, or dnf's primary.xml.gz."""
     found = {}
+    if base == 'fedora':
+        common = '{http://linux.duke.edu/metadata/common}'
+        for package in ElementTree.fromstring(gzip.decompress(data)).iter(common + 'package'):
+            version = package.find(common + 'version')
+            found[package.findtext(common + 'name')] = (
+                f'{version.get("ver")}-{version.get("rel")}',
+                package.find(common + 'location').get('href').rsplit('/', 1)[-1])
+        return found
     if base == 'debian':
         for block in data.decode().split('\n\n'):
             fields = dict(line.split(': ', 1) for line in block.splitlines() if ': ' in line and not line[0].isspace())
@@ -296,7 +322,8 @@ def entries(data, base='arch'):
 
 
 def index_name(base='arch', repository='orchard'):
-    return {'arch': f'{repository}.db', 'alpine': 'APKINDEX.tar.gz', 'debian': 'Packages'}[base]
+    return {'arch': f'{repository}.db', 'alpine': 'APKINDEX.tar.gz', 'debian': 'Packages',
+            'fedora': 'primary.xml.gz'}[base]
 
 
 def published(arch, base='arch', repository='orchard'):
@@ -525,7 +552,8 @@ def record(args):
             # The file, so an installer can check a package it downloads (apk's index has no SHA-256).
             # An epoch's ':' is '.' in the file's name (ci/container-build), as the index names it.
             filed = built['version'].replace(':', '.')
-            pattern = {'alpine': f'{name}-{filed}.apk', 'debian': f'{name}_{filed}_*.deb'}.get(
+            pattern = {'alpine': f'{name}-{filed}.apk', 'debian': f'{name}_{filed}_*.deb',
+                       'fedora': f'{name}-{filed}.*.rpm'}.get(
                 args.base, f'{name}-{filed}-*.pkg.tar.zst')
             found = sorted(Path(args.files).glob(pattern))
             if len(found) != 1:
@@ -886,7 +914,7 @@ def prune(args):
         keep |= {row['file'] for versions in json.loads(Path(args.kept).read_text()).values() for row in versions.values()}
     for asset in args.assets:
         package = {'arch': '.pkg.tar.' in asset, 'alpine': asset.endswith('.apk'),
-                   'debian': asset.endswith('.deb')}[args.base]
+                   'debian': asset.endswith('.deb'), 'fedora': asset.endswith('.rpm')}[args.base]
         if package and asset.removesuffix('.sig') not in keep:
             print(asset)
 
@@ -905,8 +933,9 @@ def members(args):
 
 
 def files(args):
-    for _, filename in sorted(entries(Path(args.index).read_bytes(), args.base).values()):
-        print(filename)
+    for name, (_, filename) in sorted(entries(Path(args.index).read_bytes(), args.base).items(), key=lambda row: row[1]):
+        if name not in args.other:
+            print(filename)
 
 
 def deb_merge(args):
@@ -1290,6 +1319,7 @@ def main():
     sub = commands.add_parser('files')
     sub.add_argument('--base', choices=sorted(BASES), default='arch')
     sub.add_argument('index')
+    sub.add_argument('--except', dest='other', nargs='*', default=[], help='leave these packages out')
     sub.set_defaults(run=files)
     for command, run in (('apk-signer', apk_signer), ('apk-unsign', apk_unsign)):
         sub = commands.add_parser(command)

@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Inside the Fedora build container (ci/build-package starts it): build one
+# package from its Fedora recipe (packages/NAME/fedora/recipe) with rpmbuild.
+#
+#   /repo    this repository, read-only
+#   /out     receives NAME-VERSION.ARCH.rpm
+#
+#   container-build-fedora NAME VERSION ARCH     ARCH: aarch64
+#
+# A recipe is plain shell, as the Debian one: pkgname, pkgver, pkgrel (rpm's
+# Version and Release), pkgdesc, url, license, arch, the dependency fields
+# depends, conflicts, obsoletes and provides (comma separated, rpm's syntax),
+# one source URL and its sha512sum, and a package() function that fills
+# $pkgdir from the unpacked source in $srcdir ($keys: this repository's keys/).
+# The scriptlets beside the recipe go into the package as they are:
+# pretrans.lua (Lua, as Fedora's %pretrans are), preun, posttrans (shell) and
+# filetriggerin, the %transfiletriggerin on /usr/lib/modules,
+# /usr/share/orchard and /usr/lib/orchard. The package is the files as
+# package() left them: no automatic dependencies, no stripping, no debuginfo,
+# no build-id links (two kernels' modules would share them). It is not signed
+# here: ci/publish signs what it publishes.
+# shellcheck disable=SC2034,SC2154 # the recipe sets what this reads, and reads what this sets
+set -euo pipefail
+package=$1 version=$2 target=$3
+output=$(dnf -y --setopt=install_weak_deps=False install rpm-build 2>&1) || { echo "$output" >&2; exit 1; }
+
+recipes=/repo/packages/$package/fedora
+work=$(mktemp -d)
+srcdir=$work/src pkgdir=$work/pkg keys=/repo/keys
+mkdir -p "$srcdir" "$pkgdir"
+# shellcheck source=/dev/null
+. "$recipes/recipe"
+[[ $pkgname == "$package" ]] || { echo "the recipe builds $pkgname, not $package" >&2; exit 1; }
+[[ $pkgver-$pkgrel == "$version" ]] || { echo "the recipe is $pkgver-$pkgrel, not $version" >&2; exit 1; }
+[[ " $arch " == *" $target "* ]] || { echo "the recipe does not build for $target" >&2; exit 1; }
+
+curl -fsSL --retry 3 --max-time 600 -o "$work/source" "$source"
+echo "$sha512sum  $work/source" | sha512sum -c - >/dev/null
+tar -xf "$work/source" -C "$srcdir"
+package
+chown -R 0:0 "$pkgdir"
+
+# What the package owns: every file and link, and each directory that the
+# system's own filesystem package does not (rpm -qf in this container), so
+# that removing it leaves no empty directory of its own behind.
+files=$work/files
+{
+  echo '%defattr(-,root,root,-)'
+  while IFS= read -r -d '' path; do
+    path=${path#"$pkgdir"}
+    if [[ -d $pkgdir$path && ! -L $pkgdir$path ]]; then
+      rpm -qf "$path" >/dev/null 2>&1 || printf '%%dir "%s"\n' "$path"
+    else
+      printf '"%s"\n' "$path"
+    fi
+  done < <(find "$pkgdir" -mindepth 1 -print0 | sort -z)
+} > "$files"
+
+field() { [[ -z $2 ]] || printf '%s: %s\n' "$1" "$2"; }
+spec=$work/$package.spec
+{
+  field Name "$pkgname"
+  field Version "$pkgver"
+  field Release "$pkgrel"
+  field Summary "$pkgdesc"
+  field License "$license"
+  field URL "$url"
+  field Packager "OrchardLinux packages <https://github.com/OrchardLinux/packages>"
+  echo 'AutoReqProv: no'
+  field Requires "${depends:-}"
+  field Conflicts "${conflicts:-}"
+  field Obsoletes "${obsoletes:-}"
+  field Provides "${provides:-}"
+  cat <<'SPEC'
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _build_id_links none
+
+%description
+SPEC
+  echo "$pkgdesc"
+  echo
+  echo '%install'
+  echo "cp -a $pkgdir/. %{buildroot}/"
+  if [[ -f $recipes/pretrans.lua ]]; then echo; echo '%pretrans -p <lua>'; cat "$recipes/pretrans.lua"; fi
+  for script in preun posttrans; do
+    [[ ! -f $recipes/$script ]] || { echo; echo "%$script"; cat "$recipes/$script"; }
+  done
+  if [[ -f $recipes/filetriggerin ]]; then
+    echo; echo '%transfiletriggerin -- /usr/lib/modules /usr/share/orchard /usr/lib/orchard'; cat "$recipes/filetriggerin"
+  fi
+  echo
+  echo "%files -f $files"
+} > "$spec"
+
+rpmbuild -bb --quiet --target "$target" --define "_topdir $work/rpmbuild" "$spec"
+file=$work/rpmbuild/RPMS/$target/$package-$version.$target.rpm
+[[ -f $file ]] || { echo "rpmbuild made no $(basename "$file")" >&2; exit 1; }
+rpm -qp --quiet "$file"
+cp "$file" /out/
+echo "Built $(basename "$file") ($(stat -c %s "$file") bytes)"

@@ -1,0 +1,3 @@
+# After the transaction: this system's boot entries follow (orchard docs/boot-contract.md).
+[ ! -x /usr/lib/orchard/boot-entries ] || /usr/lib/orchard/boot-entries sync
+exit 0

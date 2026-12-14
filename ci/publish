@@ -4,12 +4,14 @@
 # twins, tools/pkgrepo members), the files of repo-edge-ARCH, and the apk
 # repository, the files of the release named ARCH (apk asks
 # SERVER/ARCH/APKINDEX.tar.gz), and the flat apt repositories, the files of
-# the releases debian-ARCH. The only place that writes the indexes; the
-# workflow runs one publish at a time.
+# the releases debian-ARCH, and the dnf repository, the releases
+# fedora-ARCH/repodata (index) and fedora-ARCH-rpms (packages). The only place
+# that writes the indexes; the workflow runs one publish at a time.
 #
 #   ci/publish ARTIFACTS    ARTIFACTS/package-arch-ARCH-NAME/NAME-VERSION-ARCH.pkg.tar.zst
 #                           ARTIFACTS/package-alpine-ARCH-NAME/NAME-VERSION.apk
 #                           ARTIFACTS/package-debian-ARCH-NAME/NAME_VERSION_ARCH.deb
+#                           ARTIFACTS/package-fedora-ARCH-NAME/NAME-VERSION.ARCH.rpm
 #
 # Packages go up first and the index last, and the files of the index before
 # this one stay: a tablet that read the old index still finds its packages.
@@ -284,5 +286,94 @@ See the README."
     gh release delete-asset "$tag" "$asset" --yes
   done
   echo "Published to $tag: ${names[*]}${drop[*]:+; removed: ${drop[*]}}"
+  rm -rf "$work"
+done
+
+# Fedora: one dnf repository per architecture (Fedora has no 32-bit ARM). dnf
+# asks BASEURL/repodata/repomd.xml and a release's files have no directories,
+# so the index is the release tagged fedora-ARCH/repodata (BASEURL
+# .../releases/download/fedora-ARCH/) and the packages the release
+# fedora-ARCH-rpms, which the index names by an absolute xml:base
+# (tools/pkgrepo tag). Packages and repomd.xml are signed with ORCHARD_RPM_KEY,
+# the private half of keys/orchardlinux-packages-rpm.asc, which every kernel
+# package installs as /etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux.
+# shellcheck disable=SC2043 # one architecture: Fedora has no 32-bit ARM
+for arch in aarch64; do
+  shopt -s nullglob
+  packages=("$artifacts"/package-fedora-"$arch"-*/*.rpm)
+  shopt -u nullglob
+  tag=fedora-$arch/repodata rpms=fedora-$arch-rpms
+  drop=()
+  if gh release view "$tag" >/dev/null 2>&1; then
+    probe=$(mktemp -d)
+    gh release download "$tag" --pattern primary.xml.gz --dir "$probe" 2>/dev/null || true
+    mapfile -t drop < <(python3 "$repo/tools/pkgrepo" dropped --base fedora "$probe/primary.xml.gz")
+    rm -rf "$probe"
+  fi
+  (( ${#packages[@]} + ${#drop[@]} )) || continue
+  : "${ORCHARD_RPM_KEY:?publish: ORCHARD_RPM_KEY (the private half of keys/orchardlinux-packages-rpm.asc) is not set}"
+  if ! gh release view "$rpms" >/dev/null 2>&1; then
+    gh release create "$rpms" --latest=false --title "Package repository: Fedora $arch, packages" --notes \
+"The packages of the dnf repository for Fedora on $arch; its index is the release $tag. Not a release to download by hand: dnf reads it. See the README."
+  fi
+  if ! gh release view "$tag" >/dev/null 2>&1; then
+    gh release create "$tag" --latest=false --title "Package repository: Fedora $arch" --notes \
+"The dnf repository for Fedora on $arch (its packages are in the release $rpms). Not a release to download by hand: dnf reads it.
+
+    # /etc/yum.repos.d/orchard.repo
+    [orchard]
+    name=Orchard packages
+    baseurl=https://github.com/$GH_REPO/releases/download/fedora-\$basearch/
+    gpgcheck=1
+    repo_gpgcheck=1
+    gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux
+
+See the README."
+  fi
+  work=$(mktemp -d)
+  mkdir "$work/old" "$work/new"
+  for file in primary.xml.gz built.json kernels.json; do
+    gh release download "$tag" --pattern "$file" --dir "$work/old" 2>/dev/null || true
+  done
+  [[ ! -f $work/old/built.json ]] || cp "$work/old/built.json" "$work/new/built.json"
+  [[ ! -f $work/old/kernels.json ]] || cp "$work/old/kernels.json" "$work/new/kernels.json"
+  (( ! ${#packages[@]} )) || cp "${packages[@]}" "$work/new/"
+  names=()
+  for package in "${packages[@]}"; do
+    directory=$(basename "$(dirname "$package")")
+    names+=("${directory#package-fedora-"$arch"-}")
+  done
+  # createrepo_c reads the packages themselves: the ones the old index keeps (signed already) come back down.
+  if [[ -f $work/old/primary.xml.gz ]]; then
+    while read -r file; do
+      gh release download "$rpms" --pattern "$file" --dir "$work/new"
+    done < <(python3 "$repo/tools/pkgrepo" files --base fedora "$work/old/primary.xml.gz" --except "${names[@]}" "${drop[@]}")
+  fi
+  "$here/container" fedora-aarch64 -v "$repo:/repo:ro" -v "$work/new:/work" -w /work -e RPM_KEY="$ORCHARD_RPM_KEY" \
+    -- bash /repo/ci/container-index-fedora "$arch" "https://github.com/$GH_REPO/releases/download/$rpms" "${names[@]}"
+  sudo chown -R "$(id -u):$(id -g)" "$work/new"
+  python3 "$repo/tools/pkgrepo" record --base fedora --files "$work/new" --kernels "$work/new/kernels.json" "$work/new/built.json" "${names[@]}"
+  # The packages first (signed now), the index last, repomd.xml and its signature at the very end:
+  # dnf that read the index before still finds its packages.
+  signed=()
+  for name in "${names[@]}"; do
+    signed+=("$work/new/$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["file"])' "$work/new/built.json" "$name")")
+  done
+  (( ! ${#signed[@]} )) || gh release upload "$rpms" --clobber "${signed[@]}"
+  index=()
+  for file in "$work"/new/repodata/*; do
+    [[ $file == */repomd.xml || $file == */repomd.xml.asc ]] || index+=("$file")
+  done
+  index+=("$work/new/built.json")
+  [[ ! -f $work/new/kernels.json ]] || index+=("$work/new/kernels.json")
+  gh release upload "$tag" --clobber "${index[@]}"
+  gh release upload "$tag" --clobber "$work/new/repodata/repomd.xml" "$work/new/repodata/repomd.xml.asc"
+  mapfile -t assets < <(gh release view "$rpms" --json assets --jq '.assets[].name')
+  mapfile -t stale < <(python3 "$repo/tools/pkgrepo" prune --base fedora --kept "$work/new/kernels.json" \
+    --index "$work/new/repodata/primary.xml.gz" "$work/old/primary.xml.gz" --assets "${assets[@]}")
+  for asset in "${stale[@]}"; do
+    gh release delete-asset "$rpms" "$asset" --yes
+  done
+  echo "Published to $tag and $rpms: ${names[*]}${drop[*]:+; removed: ${drop[*]}}"
   rm -rf "$work"
 done
