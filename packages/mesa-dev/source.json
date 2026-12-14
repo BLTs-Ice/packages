@@ -3,8 +3,8 @@
   "repository": "OrchardLinux/mesa",
   "branch": "main",
   "version": "27.0.0.15",
-  "revision": 233688,
-  "commit": "6fa008e0b4908e4e80ff74c179f5d8a5740dbe4f",
-  "url": "https://github.com/OrchardLinux/mesa/archive/6fa008e0b4908e4e80ff74c179f5d8a5740dbe4f.tar.gz",
-  "sha256": "b54bb5f62f62b64456d87846442953fefa49d0a0698f676a8b72937892e56a4f"
+  "revision": 233689,
+  "commit": "0f9f0b7b7ac451190ee31da4b4efdeb6e0ca2948",
+  "url": "https://github.com/OrchardLinux/mesa/archive/0f9f0b7b7ac451190ee31da4b4efdeb6e0ca2948.tar.gz",
+  "sha256": "67f7b2318d7e67b02bb9574338ff53a85782ca6e7a7f4ddc81fb79679def8889"
 }
