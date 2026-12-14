@@ -11,7 +11,7 @@ pkgname=wlroots0.20
 _pkgname=wlroots
 epoch=1
 pkgver=0.20.2
-pkgrel=8
+pkgrel=9
 pkgdesc="Modular Wayland compositor library"
 url="https://gitlab.freedesktop.org/wlroots/wlroots"
 license=('MIT')
@@ -31,7 +31,8 @@ source=("${_pkgname}-${pkgver}.tar.gz::${url}/-/releases/${pkgver}/downloads/${_
         '0005-output-prefer-primary-plane-native-format.patch'
         '0006-scene-direct-scanout-debug-and-transform-feedback.patch'
         '0007-scene-subsurface-scanout-and-debug.patch'
-        '0008-render-gles2-release-idle-buffer-imports.patch')
+        '0008-render-gles2-release-idle-buffer-imports.patch'
+        '0009-render-gles2-discard-the-buffer-before-a-texture-that-covers-it.patch')
 sha256sums=('80c567d2ed4efb2cfa6b077f22c7a710d9c78ba4e185a75e8694001114af0733'
             '234879eb7b870b361bab5197409ef30201a09d9f5ab6c3b5715fde9f5ff796b8'
             '72f735ad98433decb3f1e27b5825ac96e6ba69c8dabdac9ff7678d871996bf29'
@@ -40,7 +41,8 @@ sha256sums=('80c567d2ed4efb2cfa6b077f22c7a710d9c78ba4e185a75e8694001114af0733'
             'f6f2d431b5f3f24decd8549d62f403dc6f4412864637c8e7366405c57b78b02f'
             'd3f0fff0de6c82ac7c78b755dc2964ba2731c35874984925a1618bc181a8e424'
             '55b89145df7652dafdcf38e2a5c5a191ea72d1f0100a491fce594f778dc9a8b0'
-            'b6fd02bd063a357cd717f0cbfe863f1d2152dccf7eb19b4525b236300a1f043f')
+            'b6fd02bd063a357cd717f0cbfe863f1d2152dccf7eb19b4525b236300a1f043f'
+            '3c2fe4397e79a23c0d3eeea5b14be26a3a78ec97d7e331157ff7f99687445258')
 
 prepare() {
 	patch -d "${_pkgname}-${pkgver}" -p1 < 0001-render-pixman-rotate-first-then-blend-for-90-degree.patch
@@ -51,6 +53,7 @@ prepare() {
 	patch -d "${_pkgname}-${pkgver}" -p1 < 0006-scene-direct-scanout-debug-and-transform-feedback.patch
 	patch -d "${_pkgname}-${pkgver}" -p1 < 0007-scene-subsurface-scanout-and-debug.patch
 	patch -d "${_pkgname}-${pkgver}" -p1 < 0008-render-gles2-release-idle-buffer-imports.patch
+	patch -d "${_pkgname}-${pkgver}" -p1 < 0009-render-gles2-discard-the-buffer-before-a-texture-that-covers-it.patch
 }
 
 build() {
