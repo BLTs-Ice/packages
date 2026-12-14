@@ -27,6 +27,10 @@ packages/libva-v4l2-request: libva-v4l2_request, GPL-3.0-only; Ondrej Jirman and
   Recipe: Henrik Klee.
   patches/0001: Paul Scalise.
   patches/0002 to 0004: BLTs-Ice (OrchardLinux/packages PR #99).
+packages/avd-fw: avd-fw, MIT; The Asahi Linux Contributors, https://github.com/AsahiLinux/avd-fw.
+  LICENSE is in the source archive and in the package.
+  patches/0001: Paul Praschl (Pauli1Go/a12z-linux, avd-fw/patches/avd-fw-0001-a12z-clover.patch), MIT.
+  Recipe and patches/0002: Henrik Klee.
 packages/omafox: Omafox, MIT; https://github.com/cover/omafox.
   Recipe and install script: upstream's (Maintainer: Fabio Cantoni); ARMv7 by Shayne Legault.
 packages/omacalc: Omacalc, MIT, with a font under OFL-1.1; https://github.com/omacom/omacalc.

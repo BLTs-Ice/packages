@@ -12,6 +12,13 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### avd-fw 0.2-1 (new)
+
+- Firmware for the hardware video decoder of Apple chips, built from Asahi
+  Linux's open avd-fw, with the A12X/A12Z's variant from Paul Praschl's
+  iPad Pro 2020 work: with a kernel that has the decoder's driver, the
+  iPad Pro 2018 and 2020 decode H.264, HEVC and VP9 in hardware.
+
 ### libva-v4l2-request 1.2.r2.cac6ece-3
 
 - HEVC videos encoded with wavefront or tiles play with hardware decoding on

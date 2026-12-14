@@ -1,0 +1,67 @@
+# Asahi Linux's open firmware for the Cortex-M3 of Apple's video decoder (AVD),
+# which the kernel's apple-avd driver loads from /usr/lib/firmware/apple. It is
+# built from source here; no Apple firmware is used or shipped. Every variant
+# Asahi builds (the M-series chips') and, with the patches in ../patches, the
+# A12X/A12Z's "Clover" one (avd-fw-v2-clover.bin):
+#
+# - 0001-a12z-clover.patch: Paul Praschl's Clover support from his A12Z (iPad
+#   Pro 2020) work, Pauli1Go/a12z-linux: the older CM3 and mailbox and the
+#   tunables Apple's Clover firmware writes.
+# - 0002-build-the-clover-variant.patch: builds that variant next to the
+#   others, padded to its CM3's 0x8000 bytes, without AV1.
+#
+# Every codec is on (-Dvideo-codecs=all): H.264 and HEVC are what most video
+# is. tools/pkgrepo bump writes _commit, pkgver, pkgrel and the archive's
+# checksum when avd-fw tags a release (see ../source.json).
+
+pkgname=avd-fw
+_commit=c870554fce20b9ee5ac46885c698d11e6a313948
+pkgver=0.2
+pkgrel=1
+pkgdesc="Open firmware for the Apple video decoder (AVD), the A12X/A12Z included"
+url="https://github.com/AsahiLinux/avd-fw"
+license=('MIT')
+arch=('aarch64')
+options=('!lto' '!debug' '!strip')
+makedepends=('clang' 'lld' 'llvm' 'meson' 'ninja')
+source=("avd-fw-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz"
+        '0001-a12z-clover.patch'
+        '0002-build-the-clover-variant.patch')
+sha256sums=('9140b80ebdd0289d5956fd0b0beed7005ffb744e78b5136c6284e2d986f6eb13'
+            '9796dcbcc2501096bdb79a55481d24ccedadc8a0e2cfe0d171987ef4cca842e3'
+            'ab0e69cf4ef6b2ee670860d6c87df1bd130832ec7588c0e960ce84875daae6b0')
+
+prepare() {
+	cd "avd-fw-${_commit}"
+	patch --batch --fuzz=0 -p1 -i "${srcdir}/0001-a12z-clover.patch"
+	patch --batch --fuzz=0 -p1 -i "${srcdir}/0002-build-the-clover-variant.patch"
+	# The version comes from git, which an archive has none of
+	sed -i "s/^    version: run_command('version.sh', 'get-vcs', check: true).stdout().strip(),$/    version: '${pkgver}',/" meson.build
+	grep -q "^    version: '${pkgver}',$" meson.build
+}
+
+build() {
+	# Firmware for a Cortex-M3: none of the system's flags apply
+	unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+	meson setup --cross-file "avd-fw-${_commit}/llvm.ini" --prefix=/usr --buildtype=release \
+		-Dvideo-codecs=all build "avd-fw-${_commit}"
+	meson compile -C build
+}
+
+check() {
+	# The CM3 starts at address 0: the vector table has to be there
+	local elf
+	for elf in build/avd-fw-*.elf build/clover/avd-fw-v2-clover.elf; do
+		llvm-objdump -h "$elf" | grep -Eq ' \.vectors +[0-9a-f]+ 0+ ' || {
+			echo "$elf: the vector table is not at address 0" >&2
+			return 1
+		}
+	done
+	# The Clover CM3 has 0x8000 bytes of memory
+	[[ $(stat -c %s build/clover/avd-fw-v2-clover.bin) == 32768 ]]
+}
+
+package() {
+	meson install -C build --destdir "${pkgdir}"
+	install -Dm 644 "avd-fw-${_commit}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

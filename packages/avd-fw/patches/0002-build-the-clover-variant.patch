@@ -1,0 +1,51 @@
+From: Henrik Klee <henrik@goat-code.com>
+Subject: avd-fw: build the "Clover" variant (A12X/A12Z)
+
+Build avd-fw-v2-clover.bin next to the other variants: hardware version
+2 with AVD_CLOVER (0001-a12z-clover.patch), padded to its CM3's 0x8000
+bytes, without AV1, which its decoder lacks. It has a directory of its
+own for a config.h of its own.
+
+diff -ruN a/clover/meson.build b/clover/meson.build
+--- a/clover/meson.build
++++ b/clover/meson.build
+@@ -0,0 +1,28 @@
++# A12X/A12Z (T8027): AVD hardware version 2 with the "Clover" CM3 and mailbox
++# (src/hw/reg/reg_v2clover.h) and 0x8000 of CM3 memory. Its decoder has no
++# AV1, so the firmware does not offer it.
++clover_conf = configuration_data()
++clover_conf.merge_from(conf_data)
++clover_conf.set10('AVD_ENABLE_CODEC_AV1', false)
++
++configure_file(output : 'config.h',
++               configuration : clover_conf)
++
++clover_elf = executable('avd-fw-v2-clover.elf',
++    sources,
++    c_args: ['-DAVD_VER=2',
++             '-DAVD_TIER=0',
++             '-DAVD_CLOVER=1',
++             '-DAVD_TARGET="avd-fw-v2-clover"',
++            ],
++    link_args: ['-T', ld_scripts[0].full_path()],
++    link_depends: ld_scripts,
++)
++
++custom_target(
++    output: 'avd-fw-v2-clover.bin',
++    input: clover_elf,
++    command: [objcopy, '-O', 'binary',  '--strip-debug', '--pad-to=0x8000', '@INPUT0@', '@OUTPUT0@'],
++    install: true,
++    install_dir: install_dir
++)
+diff -ruN a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -92,3 +92,7 @@
+         )
+     endif
+ endforeach
++
++# A12X/A12Z: the "Clover" variant of hardware version 2, in its own directory
++# for a config.h of its own
++subdir('clover')
