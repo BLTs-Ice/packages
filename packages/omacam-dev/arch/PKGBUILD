@@ -13,13 +13,15 @@
 pkgname=omacam-dev
 _commit=409e3397c462dfa360c8bfce1fc300ed9eec260c
 pkgver=0.1.2.19.g409e3397c46
-pkgrel=1
+pkgrel=2
 pkgdesc="Camera for Omarchy A: the live picture of the device's cameras, and photos (Qt Quick, Qt Multimedia)"
 arch=('aarch64' 'armv7h')
 url='https://github.com/OrchardLinux/camera'
 license=('MIT')
 # Qt Multimedia's FFmpeg backend brings its V4L2 camera.
-depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'hicolor-icon-theme')
+# ffmpeg records the videos (camera main since OrchardLinux/camera#7).
+depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'hicolor-icon-theme'
+         'ffmpeg')
 # qsb bakes camera's own shaders from its direct V4L2 backend on (main since f85a82d).
 makedepends=('cmake' 'ninja' 'qt6-shadertools')
 optdepends=('xdg-utils: open photos in the image viewer')

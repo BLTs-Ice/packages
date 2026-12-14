@@ -12,6 +12,11 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### omacam 0.1.2-3, omacam-dev 0.1.2.19.g409e3397c46-2
+
+- Camera brings ffmpeg along, which it uses to record videos (video
+  recording from tlconde, OrchardLinux/camera#7).
+
 ### avd-fw 0.2-1 (new)
 
 - Firmware for the hardware video decoder of Apple chips, built from Asahi
