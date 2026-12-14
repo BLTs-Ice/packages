@@ -12,6 +12,12 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### omarchy-a 0.5.0-6, omarchy-a-dev
+
+- Brings the firmware of the 2020 iPad Pros' (A12Z) video decoder
+  (`avd-fw`) on 64-bit boards, so installed tablets get hardware video
+  decoding by update too, not only new installs.
+
 ### linux-orchard-apple-16k, -apple-4k, -apple-armv7 0.3.24-1 and their -dev twins (Debian, new)
 
 - orchard's kernel for Debian: every kernel package is now also published as

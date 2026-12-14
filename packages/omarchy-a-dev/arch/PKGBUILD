@@ -108,10 +108,11 @@ depends=(
   gum
   yay
 )
-# 64-bit: Mesa from OrchardLinux's fork and the VA-API bridge, both [orchard]'s;
-# Omacalc and the Network Speed Test's client (/usr/lib/omarchy/speedtest)
+# 64-bit: Mesa from OrchardLinux's fork, the VA-API bridge and the firmware of
+# Asahi's AVD video decoder (avd-fw, which the A12X/A12Z's decoder loads), all
+# [orchard]'s; Omacalc and the Network Speed Test's client (/usr/lib/omarchy/speedtest)
 # from upstream Omarchy's repository, signed with its key.
-depends_aarch64=(mesa libva-v4l2-request omarchy-keyring omacalc omarchy-speedtest)
+depends_aarch64=(mesa libva-v4l2-request avd-fw omarchy-keyring omacalc omarchy-speedtest)
 # Upstream Omarchy publishes nothing for ARMv7: both are [orchard]'s.
 depends_armv7h=(omacalc omarchy-speedtest)
 # The keyboard (wvkbd), the cursor helper (wtype) and the power daemon
