@@ -12,6 +12,13 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### libva-v4l2-request 1.2.r2.cac6ece-3
+
+- HEVC videos encoded with wavefront or tiles play with hardware decoding on
+  the A11 decoder: the substream lengths that FFmpeg leaves out now reach the
+  decoder. A frame the decoder could not decode is reported as an error to
+  Firefox and mpv instead of being shown as a broken picture (BLTs-Ice).
+
 ### labwc 1:0.20.2-27, wlroots0.20 1:0.20.2-8
 
 - The compositor lets go of the window buffers of apps that are covered or

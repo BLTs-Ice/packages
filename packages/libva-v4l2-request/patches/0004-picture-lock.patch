@@ -1,0 +1,209 @@
+Synchronize picture lookup with context destruction
+
+vaDestroyContext() hands the last decoded pictures over to their
+surfaces as standalone backing. A concurrent vaGetImage(),
+vaDeriveImage(), vaPutImage(), vaExportSurfaceHandle() or sync could
+see a half-transferred plane. Take a driver-wide read lock while
+resolving a picture and the write lock for the handoff.
+
+diff --git a/src/context.c b/src/context.c
+index 68e177f..c87dd82 100644
+--- a/src/context.c
++++ b/src/context.c
+@@ -940,6 +940,9 @@ VAStatus v4l2r_DestroyContext(VADriverContextP va_ctx, VAContextID context_id)
+ 	if (ctx->video_fd >= 0 && ctx->streaming)
+ 		v4l2r_wait_completed(ctx, ctx->submitted);
+ 
++	/* A download must see either the live CAPTURE maps or the retained
++	 * backing. Never let it observe a half-transferred plane. */
++	pthread_rwlock_wrlock(&drv->picture_lock);
+ 	pthread_mutex_lock(&ctx->mutex);
+ 
+ 	if (ctx->video_fd >= 0 && ctx->streaming) {
+@@ -987,6 +990,7 @@ VAStatus v4l2r_DestroyContext(VADriverContextP va_ctx, VAContextID context_id)
+ 	ctx->codec = NULL;
+ 
+ 	pthread_mutex_unlock(&ctx->mutex);
++	pthread_rwlock_unlock(&drv->picture_lock);
+ 
+ 	/* Keep the memory (and mutex) for late lockers until vaTerminate(). */
+ 	pthread_mutex_lock(&drv->mutex);
+diff --git a/src/driver.c b/src/driver.c
+index 415fcad..8af8a75 100644
+--- a/src/driver.c
++++ b/src/driver.c
+@@ -882,6 +882,7 @@ VAStatus v4l2r_Terminate(VADriverContextP va_ctx)
+ 	v4l2r_handles_destroy(&drv->buffers);
+ 	v4l2r_handles_destroy(&drv->images);
+ 
++	pthread_rwlock_destroy(&drv->picture_lock);
+ 	pthread_mutex_destroy(&drv->mutex);
+ 
+ 	free(drv);
+@@ -975,6 +976,11 @@ VAStatus V4L2R_DRIVER_INIT(VADriverContextP va_ctx)
+ 	if (!drv)
+ 		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+ 
++	if (pthread_rwlock_init(&drv->picture_lock, NULL)) {
++		free(drv);
++		return VA_STATUS_ERROR_ALLOCATION_FAILED;
++	}
++
+ 	if (v4l2r_handles_init(&drv->configs, V4L2R_ID_OFFSET_CONFIG) < 0 ||
+ 	    v4l2r_handles_init(&drv->contexts, V4L2R_ID_OFFSET_CONTEXT) < 0 ||
+ 	    v4l2r_handles_init(&drv->surfaces, V4L2R_ID_OFFSET_SURFACE) < 0 ||
+@@ -985,6 +991,7 @@ VAStatus V4L2R_DRIVER_INIT(VADriverContextP va_ctx)
+ 		v4l2r_handles_destroy(&drv->surfaces);
+ 		v4l2r_handles_destroy(&drv->buffers);
+ 		v4l2r_handles_destroy(&drv->images);
++		pthread_rwlock_destroy(&drv->picture_lock);
+ 		free(drv);
+ 		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+ 	}
+diff --git a/src/image.c b/src/image.c
+index 6d5b0ef..774e720 100644
+--- a/src/image.c
++++ b/src/image.c
+@@ -135,11 +135,7 @@ VAStatus v4l2r_DeriveImage(VADriverContextP va_ctx, VASurfaceID surface_id,
+ 		return VA_STATUS_ERROR_INVALID_SURFACE;
+ 
+ 	/* Wait out any held-back decode and pending conversion first. */
+-	status = v4l2r_surface_ready(surface);
+-	if (status != VA_STATUS_SUCCESS)
+-		return status;
+-
+-	status = v4l2r_surface_view(drv, surface, true, &view);
++	status = v4l2r_client_view(drv, surface, true, &view);
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
+@@ -265,11 +261,7 @@ VAStatus v4l2r_GetImage(VADriverContextP va_ctx, VASurfaceID surface_id,
+ 		return VA_STATUS_ERROR_OPERATION_FAILED;
+ 
+ 	/* Wait out any held-back decode and pending conversion first. */
+-	status = v4l2r_surface_ready(surface);
+-	if (status != VA_STATUS_SUCCESS)
+-		return status;
+-
+-	status = v4l2r_surface_view(drv, surface, true, &view);
++	status = v4l2r_client_view(drv, surface, true, &view);
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
+@@ -361,11 +353,7 @@ VAStatus v4l2r_PutImage(VADriverContextP va_ctx, VASurfaceID surface_id,
+ 
+ 	/* A held-back decode into this surface (or a conversion still in
+ 	 * flight) would overwrite the upload; wait them out. */
+-	status = v4l2r_surface_ready(surface);
+-	if (status != VA_STATUS_SUCCESS)
+-		return status;
+-
+-	status = v4l2r_surface_view(drv, surface, true, &view);
++	status = v4l2r_client_view(drv, surface, true, &view);
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
+diff --git a/src/surface.c b/src/surface.c
+index e61f40d..9157d20 100644
+--- a/src/surface.c
++++ b/src/surface.c
+@@ -101,6 +101,7 @@ VAStatus v4l2r_DestroySurfaces(VADriverContextP va_ctx, VASurfaceID *surface_lis
+ 		 * with the context (V4L2 cannot free single buffers) but is
+ 		 * detached from the surface and returned to the free pool
+ 		 * for reuse by later decodes. */
++		pthread_rwlock_rdlock(&drv->picture_lock);
+ 		v4l2r_surface_ready(surface);
+ 		if (surface->ctx && surface->capture_index >= 0)
+ 			v4l2r_context_release_capture(surface->ctx,
+@@ -111,6 +112,7 @@ VAStatus v4l2r_DestroySurfaces(VADriverContextP va_ctx, VASurfaceID *surface_lis
+ 		pthread_mutex_lock(&drv->mutex);
+ 		v4l2r_handles_free(&drv->surfaces, surface_list[i]);
+ 		pthread_mutex_unlock(&drv->mutex);
++		pthread_rwlock_unlock(&drv->picture_lock);
+ 	}
+ 
+ 	return VA_STATUS_SUCCESS;
+@@ -125,7 +127,7 @@ VAStatus v4l2r_SyncSurface(VADriverContextP va_ctx, VASurfaceID render_target)
+ 	if (!surface)
+ 		return VA_STATUS_ERROR_INVALID_SURFACE;
+ 
+-	return v4l2r_surface_ready(surface);
++	return v4l2r_client_view(drv, surface, false, NULL);
+ }
+ 
+ VAStatus v4l2r_QuerySurfaceStatus(VADriverContextP va_ctx,
+@@ -139,6 +141,7 @@ VAStatus v4l2r_QuerySurfaceStatus(VADriverContextP va_ctx,
+ 	if (!surface)
+ 		return VA_STATUS_ERROR_INVALID_SURFACE;
+ 
++	pthread_rwlock_rdlock(&drv->picture_lock);
+ 	/* A frame held back for reordering reports rendering until submitted. */
+ 	v4l2r_flush_surface(surface);
+ 
+@@ -152,6 +155,7 @@ VAStatus v4l2r_QuerySurfaceStatus(VADriverContextP va_ctx,
+ 	if (*status == VASurfaceReady && surface->convert_pending)
+ 		*status = VASurfaceRendering;
+ 
++	pthread_rwlock_unlock(&drv->picture_lock);
+ 	return VA_STATUS_SUCCESS;
+ }
+ 
+@@ -265,6 +269,23 @@ VAStatus v4l2r_surface_ready(struct v4l2r_surface *surface)
+ 	return v4l2r_convert_wait(surface);
+ }
+ 
++/* A context keeps the decoded plane mappings alive when it hands them to
++ * the surface. Once the view is resolved its contents can be read after
++ * unlocking, including the last frames that outlive vaDestroyContext(). */
++VAStatus v4l2r_client_view(struct v4l2r_driver *drv,
++			   struct v4l2r_surface *surface, bool need_maps,
++			   struct v4l2r_frame_view *view)
++{
++	VAStatus status;
++
++	pthread_rwlock_rdlock(&drv->picture_lock);
++	status = v4l2r_surface_ready(surface);
++	if (status == VA_STATUS_SUCCESS && view)
++		status = v4l2r_surface_view(drv, surface, need_maps, view);
++	pthread_rwlock_unlock(&drv->picture_lock);
++	return status;
++}
++
+ /* --- standalone surface backing --- */
+ 
+ void v4l2r_surface_free_backing(struct v4l2r_surface *surface)
+@@ -788,9 +809,7 @@ VAStatus v4l2r_ExportSurfaceHandle(VADriverContextP va_ctx, VASurfaceID surface_
+ 	 * conversion) to finish so a consumer that does not vaSyncSurface()
+ 	 * itself (e.g. --vo=dmabuf-wayland) cannot read a partially decoded
+ 	 * frame. No-op for unbound or already-idle surfaces. */
+-	v4l2r_surface_ready(surface);
+-
+-	status = v4l2r_surface_view(drv, surface, false, &view);
++	status = v4l2r_client_view(drv, surface, false, &view);
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
+diff --git a/src/v4l2_request.h b/src/v4l2_request.h
+index 2054327..403b608 100644
+--- a/src/v4l2_request.h
++++ b/src/v4l2_request.h
+@@ -207,6 +207,9 @@ struct v4l2r_frame_view {
+ VAStatus v4l2r_surface_view(struct v4l2r_driver *drv,
+ 			    struct v4l2r_surface *surface, bool need_maps,
+ 			    struct v4l2r_frame_view *view);
++VAStatus v4l2r_client_view(struct v4l2r_driver *drv,
++			   struct v4l2r_surface *surface, bool need_maps,
++			   struct v4l2r_frame_view *view);
+ void v4l2r_surface_free_backing(struct v4l2r_surface *surface);
+ 
+ /* Per CAPTURE buffer state, lives in the context that allocated it. The
+@@ -384,6 +387,9 @@ struct v4l2r_driver {
+ 	struct v4l2r_handles surfaces;
+ 	struct v4l2r_handles buffers;
+ 	struct v4l2r_handles images;
++	/* Take before ctx->mutex and the handle mutex. Readers resolve a
++	 * picture, the writer transfers it out of the closing context. */
++	pthread_rwlock_t picture_lock;
+ 	pthread_mutex_t mutex;
+ 
+ 	/* Destroyed contexts, freed in vaTerminate(); protected by mutex. */

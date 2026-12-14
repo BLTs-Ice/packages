@@ -26,6 +26,7 @@ packages/libva-v4l2-request: libva-v4l2_request, GPL-3.0-only; Ondrej Jirman and
   commit cac6ece0e23ac1f944dd3af266680aff0c3184df (git archive); COPYING is in it and in the package.
   Recipe: Henrik Klee.
   patches/0001: Paul Scalise.
+  patches/0002 to 0004: BLTs-Ice (OrchardLinux/packages PR #99).
 packages/omafox: Omafox, MIT; https://github.com/cover/omafox.
   Recipe and install script: upstream's (Maintainer: Fabio Cantoni); ARMv7 by Shayne Legault.
 packages/omacalc: Omacalc, MIT, with a font under OFL-1.1; https://github.com/omacom/omacalc.

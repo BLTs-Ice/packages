@@ -1,0 +1,80 @@
+Report bad frames as decoding errors
+
+A CAPTURE buffer the decoder flags with V4L2_BUF_FLAG_ERROR holds no
+valid picture, yet the client got success for it. Keep the error with
+the surface until it is synced, including buffers reaped ahead of time
+and pictures that outlive their context, skip the format conversion for
+them, and return VA_STATUS_ERROR_DECODING_ERROR.
+
+diff --git a/src/decode.c b/src/decode.c
+index 777750b..b4b0519 100644
+--- a/src/decode.c
++++ b/src/decode.c
+@@ -119,6 +119,8 @@ static int queue_buffer(struct v4l2r_context *ctx, struct v4l2_buffer *buffer)
+ 			  buffer->request_fd);
+ 	} else {
+ 		ctx->queued_capture |= UINT64_C(1) << buffer->index;
++		if (ctx->captures[buffer->index].surface)
++			ctx->captures[buffer->index].surface->decode_error = false;
+ 		/* Count decode submissions on the CAPTURE queue: one per frame,
+ 		 * and completed only when the decode (and thus its reference
+ 		 * reads) actually finishes, unlike the OUTPUT bitstream buffer
+@@ -183,6 +185,8 @@ static int dequeue_buffer(struct v4l2r_context *ctx, enum v4l2_buf_type type)
+ 		v4l2r_trace("DQBUF OUTPUT  #%u (bitstream consumed)\n",
+ 			  buffer.index);
+ 	} else {
++		if (buffer.index >= ctx->nb_captures)
++			return -EIO;
+ 		ctx->queued_capture &= ~(UINT64_C(1) << buffer.index);
+ 		ctx->completed++;
+ 		v4l2r_trace("DQBUF CAPTURE #%u (surface 0x%08x) decode done, "
+@@ -192,11 +196,13 @@ static int dequeue_buffer(struct v4l2r_context *ctx, enum v4l2_buf_type type)
+ 			  __builtin_popcountll(ctx->queued_capture));
+ 		if (buffer.index < ctx->nb_captures &&
+ 		    ctx->captures[buffer.index].surface) {
++			ctx->captures[buffer.index].surface->decode_error =
++				!!(buffer.flags & V4L2_BUF_FLAG_ERROR);
+ 			ctx->captures[buffer.index].surface->status =
+ 				VASurfaceReady;
+ 			/* Start the format conversion right away so it
+ 			 * overlaps subsequent decodes. */
+-			if (ctx->conv)
++			if (ctx->conv && !(buffer.flags & V4L2_BUF_FLAG_ERROR))
+ 				v4l2r_convert_kick(ctx, buffer.index);
+ 		}
+ 	}
+diff --git a/src/surface.c b/src/surface.c
+index 1953c6b..e61f40d 100644
+--- a/src/surface.c
++++ b/src/surface.c
+@@ -250,7 +250,8 @@ VAStatus v4l2r_surface_ready(struct v4l2r_surface *surface)
+ 	ctx = surface->ctx;
+ 	index = surface->capture_index;
+ 	if (!ctx || index < 0)
+-		return VA_STATUS_SUCCESS;
++		return surface->decode_error ? VA_STATUS_ERROR_DECODING_ERROR :
++					       VA_STATUS_SUCCESS;
+ 
+ 	uint64_t t0 = v4l2r_now_ns();
+ 	status = v4l2r_sync_capture(ctx, index);
+@@ -259,6 +260,8 @@ VAStatus v4l2r_surface_ready(struct v4l2r_surface *surface)
+ 	if (status != VA_STATUS_SUCCESS)
+ 		return status;
+ 
++	if (surface->decode_error)
++		return VA_STATUS_ERROR_DECODING_ERROR;
+ 	return v4l2r_convert_wait(surface);
+ }
+ 
+diff --git a/src/v4l2_request.h b/src/v4l2_request.h
+index 3ad1db1..2054327 100644
+--- a/src/v4l2_request.h
++++ b/src/v4l2_request.h
+@@ -178,6 +178,7 @@ struct v4l2r_surface {
+ 	int capture_index;		/* CAPTURE buffer index, -1 if unbound */
+ 	VASurfaceStatus status;
+ 	struct v4l2r_surface_backing *backing;
++	bool decode_error; /* remains with the picture across context teardown */
+ 	/* A finished decode still needs (or is undergoing) format conversion
+ 	 * into the backing. Protected by ctx->mutex. */
+ 	bool convert_pending;

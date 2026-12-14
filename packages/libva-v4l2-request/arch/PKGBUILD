@@ -9,8 +9,10 @@
 # and those before a change of resolution came out black, and FFmpeg crashed
 # or failed at the end of a decode.
 
-# Patch 2 passes HEVC substream lengths to the Request API and returns
-# decoding errors when a capture buffer contains no valid picture.
+# Patch 2 passes HEVC substream lengths (wavefront and tile entry points) to
+# the Request API, patch 3 returns decoding errors when a capture buffer holds
+# no valid picture, and patch 4 keeps image lookup from seeing a picture
+# halfway through its handoff when a context is destroyed.
 
 pkgname=libva-v4l2-request
 _commit=cac6ece0e23ac1f944dd3af266680aff0c3184df
@@ -25,16 +27,24 @@ depends=('glibc' 'libdrm' 'libva')
 makedepends=('linux-api-headers' 'meson' 'ninja')
 source=('libva-v4l2_request-1.2-2-gcac6ece.tar.gz'
         '0001-destroy-context-keeps-pictures.patch'
-        '0002-hevc-entry-points-and-capture-errors.patch')
+        '0002-hevc-entry-points.patch'
+        '0003-report-decode-errors.patch'
+        '0004-picture-lock.patch')
 sha256sums=('da289b5af9ef4a0090cbbb860f609c5d6cbde21a5fe9845f68f52089d01fdc08'
             '471d151966ec6fe9c76258e276e73b9546eea92560504ee563dd35d400c79904'
-            '453e88f8818392e168265d3f67ddb0e4c749c3cf3c766e29156afa8a29080a65')
+            '572fbfcf8502229ed1443bcd115764f4315f3ae5c47facdc7daf51235bdbd08a'
+            'dc469996fa98850b635ca6367e10bce1d15ecf1b918a9b1b28255df84d949dbe'
+            '54ccd4a2a2f52e4c29615686babc48e439f199e78bbbce7fee6d10b926f5fa5d')
 
 prepare() {
 	patch --batch --fuzz=0 -d "libva-v4l2_request-${_commit}" -p1 \
 		-i "${srcdir}/0001-destroy-context-keeps-pictures.patch"
 	patch --batch --fuzz=0 -d "libva-v4l2_request-${_commit}" -p1 \
-		-i "${srcdir}/0002-hevc-entry-points-and-capture-errors.patch"
+		-i "${srcdir}/0002-hevc-entry-points.patch"
+	patch --batch --fuzz=0 -d "libva-v4l2_request-${_commit}" -p1 \
+		-i "${srcdir}/0003-report-decode-errors.patch"
+	patch --batch --fuzz=0 -d "libva-v4l2_request-${_commit}" -p1 \
+		-i "${srcdir}/0004-picture-lock.patch"
 }
 
 build() {
