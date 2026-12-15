@@ -145,7 +145,7 @@ to `main` publishes every changed version at once, so when merging, rename
 - A swipe in from the left screen edge goes back, from the right edge forward,
   in every app that draws no transition of its own.
 
-### cellular-intel 0.r1797258671.gba03023d5df2-1 (new)
+### cellular-intel 0.r1797320296.g89d0adef11b9-1 (new)
 
 - Intel iPhone 8, 8 Plus and X owners can install the experimental XMM7480
   cellular service. It requires a compatible kernel and the phone’s own signed

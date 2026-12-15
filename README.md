@@ -285,7 +285,9 @@ first release: Mesa (OrchardLinux/mesa has no release) and folio-touch
 (OrchardLinux/folio needs a version tag newer than 0.4.0). The experimental
 `cellular-intel` recipe pins a source snapshot and its voice
 helpers separately. It ships no firmware, activation tickets or desktop apps.
-It provides `/usr/bin/cellular` and the disabled `cellular.service` unit.
+It provides the Rust client `/usr/bin/cellular` and the disabled
+`cellular.service` unit, which starts `/usr/lib/cellular/cellulard`.
+Python is used only on the build host.
 The service uses `/var/lib/cellular` for persistent state and `/run/cellular`
 for runtime files. This version supports the XMM7480 on Intel A11 iPhones.
 
