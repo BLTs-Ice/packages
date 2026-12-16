@@ -97,6 +97,9 @@ depends=(
   libpipewire
   pipewire
   pipewire-pulse
+  # alsa-lib's default device through PipeWire: programs that play through
+  # ALSA (cpal, aplay) reach the desktop's sound instead of the bare card.
+  pipewire-alsa
   wireplumber
   socat
   jq

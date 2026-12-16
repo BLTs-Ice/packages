@@ -12,6 +12,13 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### omarchy-a 0.6.2-2, omarchy-a-dev
+
+- Depend on `pipewire-alsa`: programs that play through ALSA (games built
+  with cpal or macroquad, `aplay`) now play through PipeWire and are heard,
+  instead of staying silent. Thanks to ricktav for the report and the fix
+  (#114).
+
 ### wpewebkit 1:2.54.5-1
 
 - WebKit 2.54.5 for Omaweb: font optical sizing applies again, collapsed
