@@ -15,12 +15,17 @@ test -z "$(find . \( -name '*.py' -o -name '*.pyc' -o -name '*.pyo' \) -print -q
 test ! -e /usr/local/bin/cellular
 test ! -L /usr/local/bin/cellular
 test -s /usr/share/licenses/cellular/LICENSE
+test -s /usr/share/mobile-broadband-provider-info/apns-conf.xml
 unit=/usr/lib/systemd/system/cellular.service
 grep -Fxq 'RuntimeDirectory=cellular' "$unit"
 grep -Fxq 'StateDirectory=cellular' "$unit"
 grep -Fxq 'StateDirectoryMode=0711' "$unit"
 grep -Fxq 'ExecStart=/usr/lib/cellular/cellulard' "$unit"
 test ! -e /usr/lib/systemd/system/d211-cellular.service
+for file in /etc/cellular/apns.json /var/lib/cellular/ims.json /var/lib/cellular/settings.json; do
+  test ! -e "$file"
+  test ! -L "$file"
+done
 for file in /etc/cellular/enabled /var/lib/cellular/activation-ticket.der \
             /var/lib/cellular/firmware/ios/bbticket.der; do
   test ! -e "$file"

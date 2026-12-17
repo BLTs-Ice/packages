@@ -12,6 +12,18 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### cellular-intel 0.r1797420500.g8989e14bace1-1
+
+- Select the Internet profile from the SIM's home network and the system
+  APN database. The Rust client can manage SIM PIN1, recover it with PUK1,
+  and read and edit supported SIM phonebooks.
+- On an IMS-capable iPhone 8 Plus, a call can move from VoLTE to Wi-Fi
+  Calling and back when the network supports it. New profiles prefer both
+  services. Saved settings are preserved. The package still leaves modem
+  activation and mobile data off.
+- Pause periodic signal reports while the D211 display is off. Incoming
+  calls and SMS remain subscribed.
+
 ### omarchy-a 0.6.2-2, omarchy-a-dev
 
 - Depend on `pipewire-alsa`: programs that play through ALSA (games built

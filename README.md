@@ -290,6 +290,13 @@ It provides the Rust client `/usr/bin/cellular` and the disabled
 Python is used only on the build host.
 The service uses `/var/lib/cellular` for persistent state and `/run/cellular`
 for runtime files. This version supports the XMM7480 on Intel A11 iPhones.
+The provider selects the Internet APN from `mobile-broadband-provider-info`
+using the home network reported by the SIM. IMS uses the SIM's identity
+and the operator's provisioning. On a provisioned D211 with IMS support,
+new profiles allow up to 4G and prefer Wi-Fi Calling and VoLTE. Mobile data
+starts off. VoLTE currently requires a working mobile data connection.
+Existing choices are preserved. See the [provider guide](https://github.com/BLTs-Ice/cellular/blob/main/docs/integration.md)
+for SIM PIN, PUK and phonebook controls.
 
 **orchard's kernels.** `linux-orchard-PLATFORM` has an Arch, an Alpine, a
 Debian and (64-bit platforms) a Fedora recipe that fetch an orchard release's
