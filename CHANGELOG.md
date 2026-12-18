@@ -17,7 +17,8 @@ to `main` publishes every changed version at once, so when merging, rename
 - `pacman -Syu` works again on tablets that stopped with "signature … is
   invalid": the repositories' index is signed again. Without a signature on
   the server, pacman kept checking the new index against the signature it
-  had downloaded before.
+  had downloaded before. orchard-keyring is built again (release 2, no change)
+  so that the index is signed in the publish right after this change.
 
 ### Debian repositories (apt)
 

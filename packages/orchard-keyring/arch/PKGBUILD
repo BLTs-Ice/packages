@@ -13,7 +13,7 @@
 
 pkgname=orchard-keyring
 pkgver=1
-pkgrel=1
+pkgrel=2
 pkgdesc='The key that signs the Orchard package repositories'
 arch=('aarch64' 'armv7h')
 url='https://github.com/OrchardLinux/packages'
