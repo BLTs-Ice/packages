@@ -12,6 +12,13 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### [orchard] and [orchard-edge] (pacman)
+
+- `pacman -Syu` works again on tablets that stopped with "signature … is
+  invalid": the repositories' index is signed again. Without a signature on
+  the server, pacman kept checking the new index against the signature it
+  had downloaded before.
+
 ### Debian repositories (apt)
 
 - `apt update` no longer fails with a checksum mismatch when it runs while
@@ -48,15 +55,6 @@ to `main` publishes every changed version at once, so when merging, rename
   The repository's metadata now carries its checksum in its file names, so a
   publish never overwrites a file `dnf` may be reading; a `dnf upgrade`
   during a publish no longer fails.
-
-### [orchard] and [orchard-edge] (pacman)
-
-- `pacman -Syu` no longer fails with "signature … is invalid" when it runs
-  while the repository is being published. The repository's index
-  (`orchard.db`, `orchard.files`) is no longer signed, as Arch's own
-  repositories' indexes are not; every package stays signed and tablets
-  still require that. A release replaces its files one at a time, so an
-  index and its signature could be read from two different publishes.
 
 ### cellular-intel 0.r1797420500.g8989e14bace1-1
 

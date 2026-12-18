@@ -194,13 +194,12 @@ def signed_plan(assets, signed, resign=False):
 
     sign: each package file of the release that the copy lacks, or lacks the signature of (all of them
     with RESIGN, the copy having been signed with another key). delete: what the copy has and the release
-    does not (with each package's signature, and the copy's note of its key, kept). The index is not
-    signed (ci/publish), so an earlier publish's index signatures go too.
+    does not (with each file's signature, and the copy's note of its key, kept).
     """
     have = set(signed)
     packages = sorted(a for a in assets if '.pkg.tar.' in a and not a.endswith('.sig'))
     sign = [p for p in packages if resign or p not in have or p + '.sig' not in have]
-    keep = set(assets) | {p + '.sig' for p in packages} | {SIGNED_BY}
+    keep = set(assets) | {a + '.sig' for a in assets} | {SIGNED_BY}
     delete = sorted(a for a in have if a not in keep)
     return sign, delete
 
