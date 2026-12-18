@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Henrik Klee <henrik@goat-code.com>
+Date: Fri, 18 Dec 2026 12:30:04 +0100
+Subject: [PATCH] osk: tell the window of each field
+
+The on-screen keyboard's listener keeps the keyboard open or closed for
+each window: a window coming back to the front (after a shell surface such
+as the control center, a dialog, the lock screen or the overview) gets the
+keyboard as it left it, not reopened as if its field were new.
+
+Before a field on, report "window ID" when the field is in another window
+than the last one reported: a number for the window (the root surface of
+the field's surface) for as long as it lives, never given out again. A
+listener that does not know the line ignores it. A field moving straight
+to another window, with no field off between, is now reported too.
+
+Assisted-by: LLM
+---
+ include/input/osk.h |  3 +++
+ src/input/osk.c     | 57 ++++++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 59 insertions(+), 1 deletion(-)
+
+diff --git a/include/input/osk.h b/include/input/osk.h
+index 4145082..66cbbc7 100644
+--- a/include/input/osk.h
++++ b/include/input/osk.h
+@@ -15,6 +15,9 @@ struct wlr_surface;
+  * once and writes one line per fact to its standard input; it decides
+  * what the keyboard does. Labwc keeps no keyboard policy of its own.
+  *
++ *   window ID          the next field on is in window ID: a number for
++ *                      the window (its root surface) while it lives,
++ *                      told when the field's window is another one
+  *   field on VERSION   the focused client enabled a text-input
+  *                      (VERSION: the client's text-input-v3 version)
+  *   field off          no focused text-input is enabled any more
+diff --git a/src/input/osk.c b/src/input/osk.c
+index 580caaf..6b60513 100644
+--- a/src/input/osk.c
++++ b/src/input/osk.c
+@@ -6,12 +6,14 @@
+ #include <math.h>
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
+ #include <wlr/config.h>
+ #if WLR_HAS_LIBINPUT_BACKEND
+ #include <wlr/backend/libinput.h>
+ #endif
++#include <wlr/types/wlr_compositor.h>
+ #include <wlr/types/wlr_seat.h>
+ #include <wlr/types/wlr_text_input_v3.h>
+ #include <wlr/util/log.h>
+@@ -24,6 +26,20 @@
+ 
+ static int listener_fd = -1;
+ static uint32_t field_version; /* reported: 0 off, else the version */
++static uint32_t field_window; /* reported: the window of the field on */
++
++/*
++ * A number for each window that had a text field, while it lives: the root
++ * surface of the field's surface. Numbers are never given out again.
++ */
++struct osk_window {
++	struct wlr_surface *surface;
++	uint32_t id;
++	struct wl_listener destroy;
++	struct wl_list link;
++};
++static struct wl_list osk_windows = { &osk_windows, &osk_windows };
++static uint32_t osk_window_next = 1;
+ 
+ /* The reported press, until its release. */
+ static struct {
+@@ -93,6 +109,37 @@ focused_enabled_text_input(struct input_method_relay *relay)
+ 	return NULL;
+ }
+ 
++static void
++handle_osk_window_destroy(struct wl_listener *listener, void *data)
++{
++	struct osk_window *window = wl_container_of(listener, window, destroy);
++	wl_list_remove(&window->destroy.link);
++	wl_list_remove(&window->link);
++	free(window);
++}
++
++static uint32_t
++osk_window_id(struct wlr_surface *surface)
++{
++	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
++	struct osk_window *window;
++	wl_list_for_each(window, &osk_windows, link) {
++		if (window->surface == root) {
++			return window->id;
++		}
++	}
++	window = calloc(1, sizeof(*window));
++	if (!window) {
++		return 0;
++	}
++	window->surface = root;
++	window->id = osk_window_next++;
++	window->destroy.notify = handle_osk_window_destroy;
++	wl_signal_add(&root->events.destroy, &window->destroy);
++	wl_list_insert(&osk_windows, &window->link);
++	return window->id;
++}
++
+ void
+ osk_report_field(struct seat *seat)
+ {
+@@ -100,13 +147,21 @@ osk_report_field(struct seat *seat)
+ 		focused_enabled_text_input(seat->input_method_relay);
+ 	uint32_t version = text_input
+ 		? (uint32_t)wl_resource_get_version(text_input->input->resource) : 0;
+-	if (version == field_version) {
++	uint32_t window = text_input
++		? osk_window_id(text_input->input->focused_surface) : 0;
++	if (version == field_version && window == field_window) {
+ 		return;
+ 	}
+ 	field_version = version;
+ 	if (version) {
++		/* Told first: the window the field on is in. */
++		if (window != field_window && window) {
++			report("window %u", window);
++		}
++		field_window = window;
+ 		report("field on %u", version);
+ 	} else {
++		field_window = 0;
+ 		report("field off");
+ 	}
+ }
+-- 
+2.54.0 (Apple Git-157)
+

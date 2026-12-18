@@ -12,6 +12,14 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### labwc 1:0.20.2-28
+
+- Tell the on-screen keyboard which window each text field is in, so each
+  window keeps the keyboard as it left it: a keyboard put away stays away
+  when the window comes back to the front (after the control center, a
+  dialog, the lock screen or the overview), and one that was up comes back
+  up. Needs Omarchy A's keyboard policy that reads it; older ones ignore it.
+
 ### mesa-dev, ladybird-dev, omarchy-a-dev, omaweb-dev, omacam-dev, omactivity-dev (pkgrel 2)
 
 - Each edge package now replaces its stable package, so `pacman -Syu` on an
