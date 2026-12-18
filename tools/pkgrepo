@@ -20,8 +20,6 @@
                                       which published package files no given index names any more
   pkgrepo files --base B INDEX [--except NAME...]
                                       the package files an index names, one per line (not NAME's)
-  pkgrepo by-hash-prune --release NEW [OLD] --assets FILE...
-                                      the by-hash index copies neither apt InRelease lists
   pkgrepo repodata --repomd FILE [--type T]
                                       the file name dnf's repomd.xml gives metadata type T (primary)
   pkgrepo repodata-prune --repomd NEW [OLD] --assets FILE...
@@ -412,30 +410,6 @@ def repodata(args):
     name = repodata_files(Path(args.repomd).read_bytes()).get(args.type)
     if name:
         print(name)
-
-
-def release_hashes(text):
-    """The SHA256 checksums an apt Release (or InRelease) lists for its index files."""
-    hashes, inside = set(), False
-    for line in text.splitlines():
-        if not line.startswith(' '):
-            inside = line.rstrip() == 'SHA256:'
-        elif inside and line.split():
-            hashes.add(line.split()[0])
-    return hashes
-
-
-def by_hash_prune(args):
-    """Of the by-hash release's files (each an index file under its SHA256), those that neither the new
-    InRelease nor the one before lists: apt that read the earlier InRelease a moment before a publish still
-    finds its index."""
-    keep = set()
-    for path in args.release:
-        if Path(path).is_file():
-            keep |= release_hashes(Path(path).read_text())
-    for asset in args.assets:
-        if asset not in keep:
-            print(asset)
 
 
 def repodata_prune(args):
@@ -1439,10 +1413,6 @@ def main():
     sub.add_argument('--repomd', required=True)
     sub.add_argument('--type', default='primary')
     sub.set_defaults(run=repodata)
-    sub = commands.add_parser('by-hash-prune')
-    sub.add_argument('--release', nargs='+', required=True)
-    sub.add_argument('--assets', nargs='*', default=[])
-    sub.set_defaults(run=by_hash_prune)
     sub = commands.add_parser('repodata-prune')
     sub.add_argument('--repomd', nargs='+', required=True)
     sub.add_argument('--assets', nargs='*', default=[])
