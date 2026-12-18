@@ -1,0 +1,487 @@
+From 24d6d0580922fb03f1d101bac6299e107768edc0 Mon Sep 17 00:00:00 2001
+From: Henrik Klee <henrik@goat-code.com>
+Date: Fri, 18 Dec 2026 13:47:31 +0100
+Subject: [PATCH] fallback: scroll from the finger on an Apple Magic Mouse
+
+The Magic Mouse has a touch surface, and hid-magicmouse reports its
+touches in full (ABS_MT_* slots) next to the relative motion and the
+buttons. libinput only used the scroll wheel the kernel emulates from
+them: stepped wheel scrolling, without a scroll stop, so nothing could
+continue a scroll kinetically.
+
+Tag every Magic Mouse model with the new ModelAppleMagicMouse quirk and,
+for these devices, scroll from the first finger on the surface as two
+fingers do on a touchpad: finger-source scroll events while it moves, a
+scroll stop when it lifts. The finger's position goes through
+hysteresis, as a touchpad's does, with a half-millimetre margin: a
+resting or trembling finger scrolls nothing, a deliberate movement
+scrolls at once, and the finger's roll as it lifts stays inside the
+margin. A landing finger's contact settles for 30 ms before it counts,
+so its jump on landing doesn't choose the axis. A scroll starts on its
+main axis only; the other axis joins for
+a clear movement along it. A finger
+gripping the mouse's side touches the surface's edge as a thin contact
+(touch minor 2 to 12 units against 90 or more for a fingertip) and is
+ignored. With two or more fingers on the surface nothing scrolls until
+all have lifted: a
+resting finger drifts up to 1.9 mm while a second one presses down
+(measured on a Magic Mouse 2). A finger that
+lands is a hold gesture until it moves or lifts, so a kinetic scroll can
+be stopped with a touch. A pressed button stops scrolling and anchors
+the finger again, as a click wobbles it. The emulated wheel is dropped.
+
+Like Apple's touchpads, the device defaults to natural scrolling. The
+Magic Mouse 1 no longer has its ABS axes removed.
+
+Assisted-by: LLM
+---
+ quirks/50-system-apple.quirks |  40 +++++-
+ src/evdev-fallback.c          | 232 ++++++++++++++++++++++++++++++++++
+ src/evdev-fallback.h          |  10 ++
+ src/evdev.c                   |  15 ++-
+ src/evdev.h                   |   1 +
+ src/quirks.c                  |   2 +
+ src/quirks.h                  |   1 +
+ 7 files changed, 293 insertions(+), 8 deletions(-)
+
+diff --git a/quirks/50-system-apple.quirks b/quirks/50-system-apple.quirks
+index 0670921..28892ae 100644
+--- a/quirks/50-system-apple.quirks
++++ b/quirks/50-system-apple.quirks
+@@ -40,15 +40,45 @@ MatchDMIModalias=dmi:*:svnAppleInc.:*
+ MatchVendor=0x0000
+ AttrKeyboardIntegration=internal
+ 
+-# The Apple MagicMouse has a touchpad built-in but the kernel still
+-# emulates a full 2/3 button mouse for us. Ignore anything from the
+-# ABS interface
+-[Apple MagicMouse]
++# The Apple Magic Mouse has a touch surface; the kernel emulates a 2/3
++# button mouse and a scroll wheel from it. libinput scrolls from the finger
++# on the surface instead (finger-source scrolling, evdev-fallback.c) and
++# drops the emulated wheel. Bluetooth reports Apple's Bluetooth vendor ID
++# (0x004C) for the Magic Mouse 2, USB its USB vendor ID (0x05AC).
++[Apple Magic Mouse]
+ MatchUdevType=mouse
+ MatchBus=bluetooth
+ MatchVendor=0x05AC
+ MatchProduct=0x030D
+-AttrEventCode=-EV_ABS
++ModelAppleMagicMouse=1
++
++[Apple Magic Mouse 2 (Bluetooth)]
++MatchUdevType=mouse
++MatchBus=bluetooth
++MatchVendor=0x004C
++MatchProduct=0x0269
++ModelAppleMagicMouse=1
++
++[Apple Magic Mouse 2 (USB)]
++MatchUdevType=mouse
++MatchBus=usb
++MatchVendor=0x05AC
++MatchProduct=0x0269
++ModelAppleMagicMouse=1
++
++[Apple Magic Mouse 2 USB-C (Bluetooth)]
++MatchUdevType=mouse
++MatchBus=bluetooth
++MatchVendor=0x004C
++MatchProduct=0x0323
++ModelAppleMagicMouse=1
++
++[Apple Magic Mouse 2 USB-C (USB)]
++MatchUdevType=mouse
++MatchBus=usb
++MatchVendor=0x05AC
++MatchProduct=0x0323
++ModelAppleMagicMouse=1
+ 
+ # The External Apple "Magic" trackpads, both the 1st and 2nd generations, have
+ # pretty good built-in spurious touch filtering in the device firmware. Using
+diff --git a/src/evdev-fallback.c b/src/evdev-fallback.c
+index 9b7f127..91e31e3 100644
+--- a/src/evdev-fallback.c
++++ b/src/evdev-fallback.c
+@@ -26,6 +26,8 @@
+ 
+ #include "config.h"
+ 
++#include <math.h>
++
+ #include "util-input-event.h"
+ 
+ #include "evdev-fallback.h"
+@@ -220,6 +222,17 @@ fallback_flush_wheels(struct fallback_dispatch *dispatch,
+ 	if (!libinput_device_has_capability(&device->base, LIBINPUT_DEVICE_CAP_POINTER))
+ 		return;
+ 
++	/* The Magic Mouse's kernel driver turns a finger on the surface
++	 * into wheel events; libinput scrolls from the finger itself
++	 * (fallback_magicmouse_scroll), so the emulated wheel is dropped. */
++	if (device->model_flags & EVDEV_MODEL_APPLE_MAGICMOUSE) {
++		dispatch->wheel.hi_res.x = 0;
++		dispatch->wheel.hi_res.y = 0;
++		dispatch->wheel.lo_res.x = 0;
++		dispatch->wheel.lo_res.y = 0;
++		return;
++	}
++
+ 	/* This mouse has a trackstick instead of a mouse wheel and sends
+ 	 * trackstick data via REL_WHEEL. Normalize it like normal x/y coordinates.
+ 	 */
+@@ -1065,6 +1078,206 @@ fallback_flush_mt_events(struct fallback_dispatch *dispatch,
+ 	return sent;
+ }
+ 
++/* Apple Magic Mouse: one finger moving on the surface scrolls, as two
++ * fingers do on a touchpad: finger-source scroll events while it moves,
++ * a scroll stop when it lifts, so a caller can continue the movement
++ * kinetically. A finger that lands is a hold gesture until it moves or
++ * lifts, so a kinetic scroll in progress can stop, as on a touchpad.
++ * A pressed button stops the scroll and anchors the finger again: a
++ * click wobbles the finger.
++ *
++ * The finger's position goes through hysteresis, as a touchpad's does
++ * (evdev_hysteresis): it moves only once the finger leaves an ellipse of
++ * MAGICMOUSE_HYSTERESIS_MM around it, and then trails the finger by that
++ * much. A resting or trembling finger scrolls nothing, a deliberate
++ * movement scrolls at once, and the finger's roll as it lifts stays
++ * inside the ellipse. The touchpads' margin is a quarter millimetre; the
++ * Magic Mouse's finger rests on a curved surface, so half a millimetre.
++ *
++ * A landing finger's contact settles first: measured on a Magic Mouse 2,
++ * its position jumps up to 0.7 mm within 25 ms of the touch, before the
++ * finger moves. For MAGICMOUSE_SETTLE_MS after the touch its position only
++ * anchors the finger, so the scroll's axis comes from the real movement.
++ *
++ * A finger gripping the mouse's side touches the surface's edge as a
++ * thin contact (touch minor 2 to 12 units, against 90 or more for a
++ * fingertip on the surface, measured on a Magic Mouse 2) and stays there:
++ * it is neither a finger that scrolls nor a second finger.
++ *
++ * Measured on a Magic Mouse 2: a resting finger drifts up to 1.9 mm
++ * while a second finger presses down, so with two or more fingers on
++ * the surface nothing scrolls until they have all lifted. A scroll starts
++ * on its main axis only; the other axis joins for a clear movement along
++ * it (the direction lock). */
++#define MAGICMOUSE_HYSTERESIS_MM 0.5
++#define MAGICMOUSE_PX_PER_MM 20.0
++#define MAGICMOUSE_DIRECTION_LOCK 10.0 /* px in one event */
++#define MAGICMOUSE_SETTLE_MS 30
++#define MAGICMOUSE_EDGE_MINOR 40 /* units: thinner is a side grip */
++
++static inline bool
++magicmouse_is_finger(struct evdev_device *device, size_t slot)
++{
++	return libevdev_get_slot_value(device->evdev, slot, ABS_MT_TOUCH_MINOR) >=
++	       MAGICMOUSE_EDGE_MINOR;
++}
++
++static inline struct device_coords
++magicmouse_margin(struct evdev_device *device)
++{
++	const struct input_absinfo *ax =
++		libevdev_get_abs_info(device->evdev, ABS_MT_POSITION_X);
++	const struct input_absinfo *ay =
++		libevdev_get_abs_info(device->evdev, ABS_MT_POSITION_Y);
++	struct device_coords margin = {
++		.x = (int)((ax && ax->resolution > 0 ? ax->resolution : 1) *
++			   MAGICMOUSE_HYSTERESIS_MM + 0.5),
++		.y = (int)((ay && ay->resolution > 0 ? ay->resolution : 1) *
++			   MAGICMOUSE_HYSTERESIS_MM + 0.5),
++	};
++	return margin;
++}
++
++static inline double
++magicmouse_axis_mm(struct evdev_device *device, unsigned int code, int32_t delta)
++{
++	const struct input_absinfo *abs = libevdev_get_abs_info(device->evdev, code);
++	int res = abs && abs->resolution > 0 ? abs->resolution : 1;
++
++	return (double)delta / res;
++}
++
++static void
++fallback_magicmouse_end(struct fallback_dispatch *dispatch,
++			struct evdev_device *device,
++			usec_t time)
++{
++	if (dispatch->magicmouse.scrolling)
++		evdev_stop_scroll(device, time, LIBINPUT_POINTER_AXIS_SOURCE_FINGER);
++	if (dispatch->magicmouse.holding)
++		gesture_notify_hold_end(&device->base, time, 1, false);
++	dispatch->magicmouse.scrolling = false;
++	dispatch->magicmouse.holding = false;
++	dispatch->magicmouse.slot = -1;
++}
++
++static size_t
++fallback_magicmouse_fingers(struct fallback_dispatch *dispatch,
++			    struct evdev_device *device)
++{
++	size_t fingers = 0;
++
++	for (size_t i = 0; i < dispatch->mt.slots_len; i++) {
++		enum mt_slot_state state = dispatch->mt.slots[i].state;
++		if ((state == SLOT_STATE_BEGIN || state == SLOT_STATE_UPDATE) &&
++		    ((int)i == dispatch->magicmouse.slot ||
++		     magicmouse_is_finger(device, i)))
++			fingers++;
++	}
++	return fingers;
++}
++
++static void
++fallback_magicmouse_scroll(struct fallback_dispatch *dispatch,
++			   struct evdev_device *device,
++			   usec_t time)
++{
++	struct mt_slot *slot;
++	struct device_coords point, margin;
++	double dx, dy;
++	size_t fingers = fallback_magicmouse_fingers(dispatch, device);
++
++	/* Two or more fingers: no scrolling until they have all lifted */
++	if (fingers > 1 && !dispatch->magicmouse.multi) {
++		dispatch->magicmouse.multi = true;
++		if (dispatch->magicmouse.scrolling)
++			evdev_stop_scroll(device,
++					  time,
++					  LIBINPUT_POINTER_AXIS_SOURCE_FINGER);
++		dispatch->magicmouse.scrolling = false;
++	}
++	if (dispatch->magicmouse.multi) {
++		if (fingers == 0) {
++			fallback_magicmouse_end(dispatch, device, time);
++			dispatch->magicmouse.multi = false;
++		}
++		return;
++	}
++
++	if (dispatch->magicmouse.slot >= 0) {
++		slot = &dispatch->mt.slots[dispatch->magicmouse.slot];
++		if (slot->state == SLOT_STATE_END || slot->state == SLOT_STATE_NONE)
++			fallback_magicmouse_end(dispatch, device, time);
++	}
++
++	if (dispatch->magicmouse.slot < 0) {
++		for (size_t i = 0; i < dispatch->mt.slots_len; i++) {
++			slot = &dispatch->mt.slots[i];
++			if (slot->state != SLOT_STATE_BEGIN &&
++			    slot->state != SLOT_STATE_UPDATE)
++				continue;
++			if (!magicmouse_is_finger(device, i))
++				continue;
++			dispatch->magicmouse.slot = i;
++			dispatch->magicmouse.last = slot->point;
++			dispatch->magicmouse.down = time;
++			gesture_notify_hold_begin(&device->base, time, 1);
++			dispatch->magicmouse.holding = true;
++			break;
++		}
++		return;
++	}
++
++	slot = &dispatch->mt.slots[dispatch->magicmouse.slot];
++
++	if (fallback_any_button_down(dispatch, device)) {
++		if (dispatch->magicmouse.scrolling)
++			evdev_stop_scroll(device,
++					  time,
++					  LIBINPUT_POINTER_AXIS_SOURCE_FINGER);
++		dispatch->magicmouse.scrolling = false;
++		dispatch->magicmouse.last = slot->point;
++		return;
++	}
++
++	/* The landing contact settles */
++	if (usec_to_millis(usec_delta(time, dispatch->magicmouse.down)) < MAGICMOUSE_SETTLE_MS) {
++		dispatch->magicmouse.last = slot->point;
++		return;
++	}
++
++	margin = magicmouse_margin(device);
++	point = evdev_hysteresis(&slot->point, &dispatch->magicmouse.last, &margin);
++	dx = magicmouse_axis_mm(device,
++				ABS_MT_POSITION_X,
++				point.x - dispatch->magicmouse.last.x);
++	dy = magicmouse_axis_mm(device,
++				ABS_MT_POSITION_Y,
++				point.y - dispatch->magicmouse.last.y);
++	dispatch->magicmouse.last = point;
++	if (dx == 0.0 && dy == 0.0)
++		return;
++
++	struct normalized_coords delta = {
++		.x = dx * MAGICMOUSE_PX_PER_MM,
++		.y = dy * MAGICMOUSE_PX_PER_MM,
++	};
++
++	if (!dispatch->magicmouse.scrolling) {
++		if (dispatch->magicmouse.holding)
++			gesture_notify_hold_end(&device->base, time, 1, true);
++		dispatch->magicmouse.holding = false;
++		dispatch->magicmouse.scrolling = true;
++		/* The first movement scrolls on its main axis only */
++		if (fabs(dx) > fabs(dy))
++			delta.y = 0.0;
++		else
++			delta.x = 0.0;
++	}
++
++	evdev_post_scroll(device, time, LIBINPUT_POINTER_AXIS_SOURCE_FINGER, &delta);
++}
++
+ static void
+ fallback_handle_state(struct fallback_dispatch *dispatch,
+ 		      struct evdev_device *device,
+@@ -1094,6 +1307,12 @@ fallback_handle_state(struct fallback_dispatch *dispatch,
+ 			need_touch_frame = true;
+ 	}
+ 
++	/* The Magic Mouse's surface, before the slots move on */
++	if ((device->model_flags & EVDEV_MODEL_APPLE_MAGICMOUSE) &&
++	    dispatch->mt.slots_len > 0 &&
++	    (dispatch->pending_event & (EVDEV_ABSOLUTE_MT | EVDEV_KEY)))
++		fallback_magicmouse_scroll(dispatch, device, time);
++
+ 	/* Multitouch devices */
+ 	if (dispatch->pending_event & EVDEV_ABSOLUTE_MT)
+ 		need_touch_frame = fallback_flush_mt_events(dispatch, device, time);
+@@ -1281,6 +1500,9 @@ fallback_return_to_neutral_state(struct fallback_dispatch *dispatch,
+ 	if (evdev_click_lock_is_available(device))
+ 		evdev_click_lock_reset(device, time);
+ 	cancel_touches(dispatch, device, NULL, time);
++	if (dispatch->magicmouse.slot >= 0)
++		fallback_magicmouse_end(dispatch, device, time);
++	dispatch->magicmouse.multi = false;
+ 	evdev_middlebutton_reset(device, time);
+ 	release_pressed_keys(dispatch, device, time);
+ 	/* The press of the scroll button is not posted while it is held, so
+@@ -1868,6 +2090,16 @@ fallback_dispatch_create(struct libinput_device *libinput_device)
+ 
+ 	fallback_dispatch_init_switch(dispatch, device);
+ 
++	dispatch->magicmouse.slot = -1;
++	if (device->model_flags & EVDEV_MODEL_APPLE_MAGICMOUSE) {
++		/* The hysteresis in fallback_magicmouse_scroll starts a
++		 * scroll; the threshold stays above zero so an axis without
++		 * movement doesn't start with it, and the other axis needs a
++		 * clear movement to join */
++		device->scroll.threshold = 0.1;
++		device->scroll.direction_lock_threshold = MAGICMOUSE_DIRECTION_LOCK;
++	}
++
+ 	if (device->left_handed.want_enabled)
+ 		evdev_init_left_handed(device, fallback_change_to_left_handed);
+ 
+diff --git a/src/evdev-fallback.h b/src/evdev-fallback.h
+index fb30ce6..5856a23 100644
+--- a/src/evdev-fallback.h
++++ b/src/evdev-fallback.h
+@@ -103,6 +103,16 @@ struct fallback_dispatch {
+ 		struct device_coords hi_res;
+ 	} wheel;
+ 
++	/* Apple Magic Mouse: scrolling from a finger on the surface */
++	struct {
++		int slot; /* the scrolling finger's slot, -1 for none */
++		struct device_coords last; /* its position after hysteresis */
++		usec_t down; /* when it landed */
++		bool scrolling;
++		bool holding;
++		bool multi; /* more than one finger since the surface was free */
++	} magicmouse;
++
+ 	struct {
+ 		/* The struct for the tablet mode switch device itself */
+ 		struct {
+diff --git a/src/evdev.c b/src/evdev.c
+index 2c5d539..f1b73b1 100644
+--- a/src/evdev.c
++++ b/src/evdev.c
+@@ -989,8 +989,10 @@ evdev_scroll_config_natural_get(struct libinput_device *device)
+ static int
+ evdev_scroll_config_natural_get_default(struct libinput_device *device)
+ {
+-	/* Overridden in evdev-mt-touchpad.c for Apple touchpads. */
+-	return 0;
++	/* Overridden in evdev-mt-touchpad.c for Apple touchpads. The Magic
++	 * Mouse scrolls with a finger on its surface: like Apple's
++	 * touchpads, the content follows the finger by default. */
++	return !!(evdev_device(device)->model_flags & EVDEV_MODEL_APPLE_MAGICMOUSE);
+ }
+ 
+ void
+@@ -1001,7 +1003,8 @@ evdev_init_natural_scroll(struct evdev_device *device)
+ 	device->scroll.config_natural.get_enabled = evdev_scroll_config_natural_get;
+ 	device->scroll.config_natural.get_default_enabled =
+ 		evdev_scroll_config_natural_get_default;
+-	device->scroll.natural_scrolling_enabled = false;
++	device->scroll.natural_scrolling_enabled =
++		evdev_scroll_config_natural_get_default(&device->base);
+ 	device->base.config.natural_scroll = &device->scroll.config_natural;
+ }
+ 
+@@ -1510,6 +1513,7 @@ evdev_read_model_flags(struct evdev_device *device)
+ 		MODEL(TRACKBALL),
+ 		MODEL(APPLE_TOUCHPAD_ONEBUTTON),
+ 		MODEL(LENOVO_SCROLLPOINT),
++		MODEL(APPLE_MAGICMOUSE),
+ #undef MODEL
+ 		{ 0, 0 },
+ 	};
+@@ -2041,6 +2045,11 @@ evdev_configure_device(struct evdev_device *device,
+ 
+ 		evdev_log_info(device, "device is a pointer\n");
+ 
++		/* A finger resting on the Magic Mouse's surface is a hold
++		 * gesture, as on a touchpad (evdev-fallback.c) */
++		if (device->model_flags & EVDEV_MODEL_APPLE_MAGICMOUSE)
++			device->seat_caps |= EVDEV_DEVICE_GESTURE;
++
+ 		/* want left-handed config option */
+ 		device->left_handed.want_enabled = true;
+ 		/* want natural-scroll config option */
+diff --git a/src/evdev.h b/src/evdev.h
+index d6c6b77..3a20d1f 100644
+--- a/src/evdev.h
++++ b/src/evdev.h
+@@ -120,6 +120,7 @@ enum evdev_device_model {
+ 	EVDEV_MODEL_LENOVO_T450_TOUCHPAD = bit(4),
+ 	EVDEV_MODEL_APPLE_TOUCHPAD_ONEBUTTON = bit(5),
+ 	EVDEV_MODEL_LENOVO_SCROLLPOINT = bit(6),
++	EVDEV_MODEL_APPLE_MAGICMOUSE = bit(7),
+ 
+ 	/* udev tags, not true quirks */
+ 	EVDEV_MODEL_TEST_DEVICE = bit(20),
+diff --git a/src/quirks.c b/src/quirks.c
+index 99ece56..ea561d7 100644
+--- a/src/quirks.c
++++ b/src/quirks.c
+@@ -252,6 +252,8 @@ quirk_get_name(enum quirk q)
+ 		return "ModelAppleTouchpad";
+ 	case QUIRK_MODEL_APPLE_TOUCHPAD_ONEBUTTON:
+ 		return "ModelAppleTouchpadOneButton";
++	case QUIRK_MODEL_APPLE_MAGICMOUSE:
++		return "ModelAppleMagicMouse";
+ 	case QUIRK_MODEL_BOUNCING_KEYS:
+ 		return "ModelBouncingKeys";
+ 	case QUIRK_MODEL_CHROMEBOOK:
+diff --git a/src/quirks.h b/src/quirks.h
+index f14c875..100ce0a 100644
+--- a/src/quirks.h
++++ b/src/quirks.h
+@@ -72,6 +72,7 @@ enum quirk {
+ 	QUIRK_MODEL_ALPS_SERIAL_TOUCHPAD = 100,
+ 	QUIRK_MODEL_APPLE_TOUCHPAD,
+ 	QUIRK_MODEL_APPLE_TOUCHPAD_ONEBUTTON,
++	QUIRK_MODEL_APPLE_MAGICMOUSE,
+ 	QUIRK_MODEL_BOUNCING_KEYS,
+ 	QUIRK_MODEL_CHROMEBOOK,
+ 	QUIRK_MODEL_CIRCULAR_TOUCHPAD,
+-- 
+2.54.0 (Apple Git-157)
+

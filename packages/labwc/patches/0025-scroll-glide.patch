@@ -1,0 +1,444 @@
+From e224c08854f4f3b46c58db4489d2997e89d2f366 Mon Sep 17 00:00:00 2001
+From: Henrik Klee <henrik@goat-code.com>
+Date: Fri, 18 Dec 2026 13:51:28 +0100
+Subject: [PATCH] cursor: glide on after a finger scroll
+
+A finger scroll (a touchpad, or a Magic Mouse's surface with
+OrchardLinux's libinput) glides on after the finger lifts, as a finger
+on the touchscreen flicks, with the same physics as the tablet's touch
+flicks (include/input/scroll-glide.h). The compositor makes the glide,
+as macOS does, so every app gets the same: apps receive the finger's
+scroll and the glide as continuous scrolling, so none adds a glide of
+its own, and one axis stop ends it. A finger landing on the surface (a
+hold gesture), a new finger scroll or a wheel stops a glide.
+
+A flick is a finger that leaves while still moving fast: the glide starts
+at its speed over its last 40 ms of movement, and only when that is at
+least 1000 px/s and at least half its top speed just before. A finger
+that slowed down or stopped before it lifted flicks nothing.
+---
+ include/input/cursor.h       |   3 +
+ include/input/scroll-glide.h | 177 +++++++++++++++++++++++++++++++++++
+ src/input/cursor.c           | 168 +++++++++++++++++++++++++++++++++
+ src/input/gestures.c         |   3 +
+ 4 files changed, 351 insertions(+)
+ create mode 100644 include/input/scroll-glide.h
+
+diff --git a/include/input/cursor.h b/include/input/cursor.h
+index 3d7aa71..fdfb138 100644
+--- a/include/input/cursor.h
++++ b/include/input/cursor.h
+@@ -167,4 +167,7 @@ void cursor_emulate_axis(struct seat *seat,
+ 		enum wl_pointer_axis_source source, uint32_t time_msec);
+ void cursor_finish(struct seat *seat);
+ 
++/* A finger on the surface stops a finger scroll's glide (a hold gesture) */
++void cursor_scroll_glide_stop(struct seat *seat);
++
+ #endif /* LABWC_CURSOR_H */
+diff --git a/include/input/scroll-glide.h b/include/input/scroll-glide.h
+new file mode 100644
+index 0000000..3dc3a66
+--- /dev/null
++++ b/include/input/scroll-glide.h
+@@ -0,0 +1,177 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_SCROLL_GLIDE_H
++#define LABWC_SCROLL_GLIDE_H
++/*
++ * A finger scroll (a finger on a touchpad or a Magic Mouse) glides on after
++ * the finger lifts, as a finger on the screen flicks: the same physics as
++ * the tablet's touch flicks (OrchardLinux packages, qt6-declarative 0001).
++ * At its release speed, with no limit; for 0.4 s after the release it keeps
++ * nearly all of it (so a flick that follows builds on it), then it brakes
++ * the harder the faster it goes, and stops below 15 px/s. A flick within
++ * 0.7 s of the previous one, the same way, starts from that flick's speed
++ * plus its own, and adds its own speed once more for each flick before it
++ * in the row.
++ *
++ * A flick is a finger that leaves while it is still moving fast: the glide
++ * starts at the finger's speed over its last 40 ms of movement, and only
++ * when that is at least 1000 px/s and at least half its top speed in the
++ * 250 ms before. A finger that slowed down, or stopped, before it lifted
++ * flicks nothing. Its last movement counts if it was at most 60 ms before
++ * the lift: a Magic Mouse reports no movement for the last 20 to 30 ms
++ * before a finger leaves (measured on a Magic Mouse 2, which scrolls 20 px
++ * per mm of the finger with OrchardLinux's libinput: 1000 px/s is 50 mm/s;
++ * its flicks left at 58 to 245 mm/s, its slowed fingers at 0 to 33).
++ *
++ * One axis; positions and speeds in the scroll's units (pixels), times in
++ * milliseconds. Pure arithmetic, tested by tests/test-scroll-glide.c.
++ */
++#include <math.h>
++#include <stdbool.h>
++#include <stdint.h>
++
++#define SCROLL_GLIDE_CRUISE_TIME 0.4          /* s after the release */
++#define SCROLL_GLIDE_CRUISE_TIME_CONSTANT 1.5 /* s */
++#define SCROLL_GLIDE_BRAKE_TIME_CONSTANT 0.35 /* s */
++#define SCROLL_GLIDE_BRAKE_REFERENCE 8000.0   /* px/s */
++#define SCROLL_GLIDE_STOP_VELOCITY 15.0       /* px/s */
++#define SCROLL_GLIDE_CHAIN_WINDOW 700         /* ms between releases */
++#define SCROLL_GLIDE_FLICK_WINDOW 40          /* ms of movement for the speed */
++#define SCROLL_GLIDE_FLICK_VELOCITY 1000.0    /* px/s at least */
++#define SCROLL_GLIDE_FLICK_SHARE 0.5          /* of the top speed */
++#define SCROLL_GLIDE_PEAK_WINDOW 250          /* ms for the top speed */
++#define SCROLL_GLIDE_LIFT_GAP 60              /* ms from the last movement to the lift */
++#define SCROLL_GLIDE_MAX_TIME 10.0            /* s */
++#define SCROLL_GLIDE_TRACK 32
++
++struct scroll_glide_axis {
++	/* The finger's recent positions: time (ms) and position */
++	uint32_t track_ms[SCROLL_GLIDE_TRACK];
++	double track_pos[SCROLL_GLIDE_TRACK];
++	int track_len;
++	double pos;
++	/* Flicks in a row */
++	double last_velocity;
++	uint32_t last_release;
++	int chain;
++	/* The glide */
++	bool gliding;
++	double velocity;
++	double time;
++};
++
++/* The finger moved DELTA at MS; FIRST on the first move of a scroll. */
++static inline void
++scroll_glide_move(struct scroll_glide_axis *a, uint32_t ms, double delta, bool first)
++{
++	if (first) {
++		a->track_len = 0;
++		a->pos = 0;
++		/* the finger's own position before its first move */
++		a->track_ms[0] = ms;
++		a->track_pos[0] = 0;
++		a->track_len = 1;
++	}
++	a->pos += delta;
++	/* keep what the top speed needs */
++	int drop = 0;
++	while (drop < a->track_len
++			&& a->track_ms[drop] + SCROLL_GLIDE_PEAK_WINDOW
++				+ 2 * SCROLL_GLIDE_FLICK_WINDOW < ms) {
++		drop++;
++	}
++	if (drop == a->track_len || a->track_len == SCROLL_GLIDE_TRACK) {
++		drop = drop ? drop - 1 : 1;
++	}
++	for (int i = drop; i < a->track_len; i++) {
++		a->track_ms[i - drop] = a->track_ms[i];
++		a->track_pos[i - drop] = a->track_pos[i];
++	}
++	a->track_len -= drop;
++	a->track_ms[a->track_len] = ms;
++	a->track_pos[a->track_len] = a->pos;
++	a->track_len++;
++}
++
++/* The finger's speed (px/s) over SCROLL_GLIDE_FLICK_WINDOW ending at sample END */
++static inline double
++scroll_glide_speed_at(const struct scroll_glide_axis *a, int end)
++{
++	int from = end;
++	while (from > 0 && a->track_ms[from] + SCROLL_GLIDE_FLICK_WINDOW > a->track_ms[end]) {
++		from--;
++	}
++	uint32_t dt = a->track_ms[end] - a->track_ms[from];
++	if (dt == 0) {
++		return 0;
++	}
++	return (a->track_pos[end] - a->track_pos[from]) * 1000.0 / dt;
++}
++
++/*
++ * The finger lifted at MS: the speed (px/s) the glide starts with, 0 for
++ * none. Starts the glide.
++ */
++static inline double
++scroll_glide_release(struct scroll_glide_axis *a, uint32_t ms)
++{
++	double velocity = 0;
++	int last = a->track_len - 1;
++	if (last > 0 && ms - a->track_ms[last] <= SCROLL_GLIDE_LIFT_GAP) {
++		double end = scroll_glide_speed_at(a, last);
++		double peak = 0;
++		for (int i = 1; i <= last; i++) {
++			/* over whole windows only: the first sample carries the
++			 * movement up to it in no time */
++			if (a->track_ms[i] + SCROLL_GLIDE_PEAK_WINDOW >= a->track_ms[last]
++					&& a->track_ms[i] >= a->track_ms[0] + SCROLL_GLIDE_FLICK_WINDOW) {
++				peak = fmax(peak, fabs(scroll_glide_speed_at(a, i)));
++			}
++		}
++		if (fabs(end) >= SCROLL_GLIDE_FLICK_VELOCITY
++				&& fabs(end) >= SCROLL_GLIDE_FLICK_SHARE * peak) {
++			velocity = end;
++		}
++	}
++	a->track_len = 0;
++
++	double result = velocity;
++	if (velocity != 0 && a->last_velocity != 0
++			&& (velocity > 0) == (a->last_velocity > 0)
++			&& ms - a->last_release < SCROLL_GLIDE_CHAIN_WINDOW) {
++		result = velocity + a->last_velocity + velocity * a->chain;
++		a->chain++;
++	} else {
++		a->chain = 0;
++	}
++	a->last_velocity = result;
++	a->last_release = ms;
++
++	a->gliding = result != 0;
++	a->velocity = result;
++	a->time = 0;
++	return result;
++}
++
++/* The glide's movement in the next DT seconds; ends it when it stops. */
++static inline double
++scroll_glide_step(struct scroll_glide_axis *a, double dt)
++{
++	if (!a->gliding) {
++		return 0;
++	}
++	double moved = a->velocity * dt;
++	double time_constant = a->time < SCROLL_GLIDE_CRUISE_TIME
++		? SCROLL_GLIDE_CRUISE_TIME_CONSTANT
++		: SCROLL_GLIDE_BRAKE_TIME_CONSTANT * fmin(1.0,
++			sqrt(SCROLL_GLIDE_BRAKE_REFERENCE / fmax(1.0, fabs(a->velocity))));
++	a->velocity *= exp(-dt / time_constant);
++	a->time += dt;
++	if (fabs(a->velocity) < SCROLL_GLIDE_STOP_VELOCITY
++			|| a->time > SCROLL_GLIDE_MAX_TIME) {
++		a->gliding = false;
++		a->velocity = 0;
++	}
++	return moved;
++}
++
++#endif /* LABWC_SCROLL_GLIDE_H */
+diff --git a/src/input/cursor.c b/src/input/cursor.c
+index 9eb3562..2a90a87 100644
+--- a/src/input/cursor.c
++++ b/src/input/cursor.c
+@@ -36,6 +36,7 @@
+ #include "output.h"
+ #include "overview.h"
+ #include "resistance.h"
++#include "input/scroll-glide.h"
+ #include "resize-outlines.h"
+ #include "ssd.h"
+ #include "view.h"
+@@ -1484,6 +1485,162 @@ process_cursor_axis(enum wl_pointer_axis orientation,
+ 	return false;
+ }
+ 
++/*
++ * Finger scrolls glide on after the finger lifts (input/scroll-glide.h),
++ * as macOS continues a trackpad scroll: the compositor makes the glide, so
++ * every app gets it the same way. Apps get the finger's scroll and the
++ * glide as continuous scrolling, so none starts a glide of its own after
++ * them; one axis stop ends it all. A hold (a finger landing on the
++ * surface), a new finger scroll or any other scroll stops a glide.
++ */
++#define SCROLL_GLIDE_TICK_MS 8
++
++static struct {
++	struct scroll_glide_axis axis[2];
++	bool scrolling[2];   /* a finger scroll is under way on the axis */
++	bool sent[2];        /* the client got scrolling it was not told the end of */
++	enum wl_pointer_axis_relative_direction direction[2];
++	struct wl_event_source *timer;
++	struct timespec last_tick;
++	struct seat *seat;
++} glide;
++
++static uint32_t
++glide_now_msec(void)
++{
++	struct timespec now;
++	clock_gettime(CLOCK_MONOTONIC, &now);
++	return now.tv_sec * 1000 + now.tv_nsec / 1000000;
++}
++
++static void
++glide_send(struct seat *seat, int axis, double delta, uint32_t time_msec)
++{
++	if (process_cursor_axis(axis, delta, 0)) {
++		wlr_seat_pointer_notify_axis(seat->wlr_seat, time_msec, axis, delta, 0,
++			WL_POINTER_AXIS_SOURCE_CONTINUOUS, glide.direction[axis]);
++		glide.sent[axis] = delta != 0;
++	}
++}
++
++static bool
++glide_running(void)
++{
++	return glide.axis[0].gliding || glide.axis[1].gliding;
++}
++
++/* End the glide (and the client's scroll) on AXIS, -1 for both */
++static void
++glide_end(struct seat *seat, int only)
++{
++	bool frame = false;
++	for (int axis = 0; axis < 2; axis++) {
++		if (only >= 0 && axis != only) {
++			continue;
++		}
++		glide.axis[axis].gliding = false;
++		glide.axis[axis].velocity = 0;
++		if (glide.sent[axis] && !glide.scrolling[axis]) {
++			wlr_seat_pointer_notify_axis(seat->wlr_seat, glide_now_msec(),
++				axis, 0, 0, WL_POINTER_AXIS_SOURCE_CONTINUOUS,
++				glide.direction[axis]);
++			glide.sent[axis] = false;
++			frame = true;
++		}
++	}
++	if (frame) {
++		wlr_seat_pointer_notify_frame(seat->wlr_seat);
++	}
++	if (!glide_running() && glide.timer) {
++		wl_event_source_timer_update(glide.timer, 0);
++	}
++}
++
++static int
++handle_glide_tick(void *data)
++{
++	struct seat *seat = data;
++	struct timespec now;
++	clock_gettime(CLOCK_MONOTONIC, &now);
++	double dt = (now.tv_sec - glide.last_tick.tv_sec)
++		+ (now.tv_nsec - glide.last_tick.tv_nsec) / 1e9;
++	glide.last_tick = now;
++	if (dt <= 0 || dt > 0.1) {
++		dt = SCROLL_GLIDE_TICK_MS / 1000.0;
++	}
++
++	uint32_t time_msec = now.tv_sec * 1000 + now.tv_nsec / 1000000;
++	bool frame = false;
++	for (int axis = 0; axis < 2; axis++) {
++		if (!glide.axis[axis].gliding) {
++			continue;
++		}
++		double moved = scroll_glide_step(&glide.axis[axis], dt);
++		if (moved != 0) {
++			glide_send(seat, axis, moved, time_msec);
++			frame = true;
++		}
++		if (!glide.axis[axis].gliding) {
++			glide_end(seat, axis);
++		}
++	}
++	if (frame) {
++		wlr_seat_pointer_notify_frame(seat->wlr_seat);
++	}
++	if (glide_running()) {
++		wl_event_source_timer_update(glide.timer, SCROLL_GLIDE_TICK_MS);
++	}
++	return 0;
++}
++
++void
++cursor_scroll_glide_stop(struct seat *seat)
++{
++	if (glide_running()) {
++		glide_end(seat, -1);
++	}
++}
++
++/* A finger scroll on AXIS: true when it was handled here */
++static bool
++glide_handle_finger(struct seat *seat, struct wlr_pointer_axis_event *event,
++		double scroll_factor)
++{
++	int axis = event->orientation;
++	glide.direction[axis] = event->relative_direction;
++
++	if (event->delta == 0) {
++		/* The finger lifted: glide on, or end the scroll */
++		bool was_scrolling = glide.scrolling[axis];
++		glide.scrolling[axis] = false;
++		if (was_scrolling
++				&& scroll_glide_release(&glide.axis[axis], event->time_msec) != 0) {
++			if (!glide.timer) {
++				glide.timer = wl_event_loop_add_timer(server.wl_event_loop,
++					handle_glide_tick, seat);
++			}
++			clock_gettime(CLOCK_MONOTONIC, &glide.last_tick);
++			wl_event_source_timer_update(glide.timer, SCROLL_GLIDE_TICK_MS);
++		} else {
++			glide_end(seat, axis);
++		}
++		return true;
++	}
++
++	/* The finger moves: it takes over from any glide */
++	if (glide_running()) {
++		glide.axis[0].gliding = glide.axis[1].gliding = false;
++		glide.axis[0].velocity = glide.axis[1].velocity = 0;
++		wl_event_source_timer_update(glide.timer, 0);
++	}
++	double delta = scroll_factor * event->delta;
++	scroll_glide_move(&glide.axis[axis], event->time_msec, delta,
++		!glide.scrolling[axis]);
++	glide.scrolling[axis] = true;
++	glide_send(seat, axis, delta, event->time_msec);
++	return true;
++}
++
+ static void
+ handle_axis(struct wl_listener *listener, void *data)
+ {
+@@ -1505,6 +1662,13 @@ handle_axis(struct wl_listener *listener, void *data)
+ 	struct input *input = event->pointer->base.data;
+ 	double scroll_factor = input->scroll_factor;
+ 
++	if (event->source == WL_POINTER_AXIS_SOURCE_FINGER) {
++		glide_handle_finger(seat, event, scroll_factor);
++		return;
++	}
++	/* A wheel takes over from a glide */
++	cursor_scroll_glide_stop(seat);
++
+ 	bool notify = process_cursor_axis(event->orientation,
+ 		event->delta, event->delta_discrete);
+ 
+@@ -1714,6 +1878,10 @@ void cursor_finish(struct seat *seat)
+ 	wl_list_remove(&seat->on_cursor.frame.link);
+ 
+ 	gestures_finish(seat);
++	if (glide.timer) {
++		wl_event_source_remove(glide.timer);
++		glide.timer = NULL;
++	}
+ 	touch_finish(seat);
+ 
+ 	tablet_finish(seat);
+diff --git a/src/input/gestures.c b/src/input/gestures.c
+index 6b488ed..109c658 100644
+--- a/src/input/gestures.c
++++ b/src/input/gestures.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include "input/gestures.h"
++#include "input/cursor.h"
+ #include <wlr/types/wlr_cursor.h>
+ #include <wlr/types/wlr_pointer_gestures_v1.h>
+ #include "common/macros.h"
+@@ -91,6 +92,8 @@ handle_hold_begin(struct wl_listener *listener, void *data)
+ 	struct seat *seat = wl_container_of(listener, seat, hold_begin);
+ 	struct wlr_pointer_hold_begin_event *event = data;
+ 
++	/* A finger landing stops a glide, as on a touchscreen */
++	cursor_scroll_glide_stop(seat);
+ 	idle_manager_notify_activity(seat->wlr_seat);
+ 	cursor_set_visible(seat, /* visible */ true);
+ 
+-- 
+2.54.0 (Apple Git-157)
+

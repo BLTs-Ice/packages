@@ -1,0 +1,90 @@
+# Orchard: libinput with ../patches, in the place of Arch's libinput. The
+# names are Arch's and [orchard] is listed first, so `pacman -S libinput`
+# and `pacman -Syu` take these; the epoch puts them above whatever Arch
+# build a system already has.
+#
+# The patch scrolls from the finger on an Apple Magic Mouse's surface, as
+# two fingers do on a touchpad: finger-source scrolling with a stop when the
+# finger lifts (so the compositor can continue it kinetically), a hold while
+# a finger rests, natural scrolling by default, and the kernel's emulated
+# wheel dropped. Every Magic Mouse model; other devices are unchanged.
+#
+# Based on Arch's recipe (Maintainer: Jan Alexander Steffens (heftig)
+# <heftig@archlinux.org>, Contributor: Andreas Radke <andyrtr@archlinux.org>):
+# the same library and dependencies, from the release tag's commit. Arch's
+# libinput-tools (the debug utilities) stays Arch's: this package leaves the
+# tools out, as Arch's libinput does, so that one installs beside it and
+# runs on this library. Without the GTK debug GUI, which would pull GTK 4
+# into the build for a developer tool.
+
+pkgname=libinput
+_commit=74f1325624e7437df548821a3754b58c5e9d243d
+epoch=1
+pkgver=1.33.1
+pkgrel=1
+pkgdesc="Input device management and event handling library, with OrchardLinux patches"
+url="https://wayland.freedesktop.org/libinput/doc/latest/"
+arch=('aarch64' 'armv7h')
+license=('MIT')
+depends=(
+  glibc
+  libevdev
+  libgcc
+  libwacom
+  lua
+  mtdev
+  systemd-libs
+)
+makedepends=(
+  check
+  meson
+  python
+  python-libevdev
+  python-pyudev
+  python-yaml
+)
+checkdepends=(
+  python-pytest
+)
+_patches=(
+  0001-fallback-scroll-from-the-finger-on-an-Apple-Magic-Mo.patch
+)
+source=("libinput-${_commit}.tar.gz::https://gitlab.freedesktop.org/libinput/libinput/-/archive/${_commit}/libinput-${_commit}.tar.gz"
+        "${_patches[@]}")
+sha256sums=('39912772d46a6da2a780e07f7caa0d970facf1d3cfd3e3d6e2eb887767bfc596'
+            '165d93453ee1f4a9f1a530160c57843122c43067885e508db85b84efce1c6e16')
+
+prepare() {
+  local patch
+  for patch in "${_patches[@]}"; do
+    patch --batch --fuzz=0 -d "libinput-${_commit}" -p1 -i "${srcdir}/${patch}"
+  done
+}
+
+build() {
+  local meson_options=(
+    # upstream recommends not building docs
+    -D documentation=false
+    -D debug-gui=false
+  )
+
+  arch-meson "libinput-${_commit}" build "${meson_options[@]}"
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package() {
+  optdepends=('libinput-tools: debug utilities')
+  provides=(libinput.so)
+
+  meson install -C build --destdir "$pkgdir"
+
+  # The debug utilities are Arch's libinput-tools (above)
+  rm -r "$pkgdir"/usr/bin "$pkgdir"/usr/lib/libinput "$pkgdir"/usr/share/man
+  rm -rf "$pkgdir"/usr/share/zsh
+
+  install -Dm644 "libinput-${_commit}/COPYING" -t "$pkgdir/usr/share/licenses/$pkgname"
+}
