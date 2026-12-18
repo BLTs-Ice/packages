@@ -20,6 +20,10 @@
                                       which published package files no given index names any more
   pkgrepo files --base B INDEX [--except NAME...]
                                       the package files an index names, one per line (not NAME's)
+  pkgrepo repodata --repomd FILE [--type T]
+                                      the file name dnf's repomd.xml gives metadata type T (primary)
+  pkgrepo repodata-prune --repomd NEW [OLD] --assets FILE...
+                                      the index release's metadata files neither repomd.xml names
   pkgrepo deb-merge --new NEW [--old OLD] [--drop NAME...]
                                       apt's Packages: NEW's packages and OLD's others, less the dropped
   pkgrepo apk-signer INDEX            the key an apk index is signed with (nothing if unsigned)
@@ -188,12 +192,13 @@ def signed_plan(assets, signed, resign=False):
 
     sign: each package file of the release that the copy lacks, or lacks the signature of (all of them
     with RESIGN, the copy having been signed with another key). delete: what the copy has and the release
-    does not (with each file's signature, and the copy's note of its key, kept).
+    does not (with each package's signature, and the copy's note of its key, kept). The index is not
+    signed (ci/publish), so an earlier publish's index signatures go too.
     """
     have = set(signed)
     packages = sorted(a for a in assets if '.pkg.tar.' in a and not a.endswith('.sig'))
     sign = [p for p in packages if resign or p not in have or p + '.sig' not in have]
-    keep = set(assets) | {a + '.sig' for a in assets} | {SIGNED_BY}
+    keep = set(assets) | {p + '.sig' for p in packages} | {SIGNED_BY}
     delete = sorted(a for a in have if a not in keep)
     return sign, delete
 
@@ -378,12 +383,46 @@ def index_name(base='arch', repository='orchard'):
 def published(arch, base='arch', repository='orchard'):
     """The published index of one base, architecture and repository: {package name: version}."""
     try:
-        data = fetch(server(arch, base, repository) + '/' + index_name(base, repository))
+        if base == 'fedora':
+            # The metadata files carry their checksum in their names: repomd.xml names them.
+            primary = repodata_files(fetch(server(arch, base, repository) + '/repomd.xml'))['primary']
+            data = fetch(server(arch, base, repository) + '/' + primary)
+        else:
+            data = fetch(server(arch, base, repository) + '/' + index_name(base, repository))
     except HTTPError as error:
         if error.code == 404:
             return {}
         raise
     return {name: version for name, (version, _) in entries(data, base).items()}
+
+
+REPOMD = '{http://linux.duke.edu/metadata/repo}'
+
+
+def repodata_files(data):
+    """dnf's repomd.xml: {metadata type: file name}. createrepo_c names each file by its checksum
+    (<sha256>-primary.xml.gz), so a new index never overwrites a file of the one before."""
+    return {entry.get('type'): entry.find(REPOMD + 'location').get('href').rsplit('/', 1)[-1]
+            for entry in ElementTree.fromstring(data).iter(REPOMD + 'data')}
+
+
+def repodata(args):
+    """The file name of one metadata type that REPOMD names (nothing when it names none)."""
+    name = repodata_files(Path(args.repomd).read_bytes()).get(args.type)
+    if name:
+        print(name)
+
+
+def repodata_prune(args):
+    """Of the index release's files, the metadata that neither the new repomd.xml nor the one before
+    names: dnf that read the earlier repomd.xml a moment before a publish still finds its files."""
+    keep = {'repomd.xml', 'repomd.xml.asc', 'built.json', 'kernels.json'}
+    for path in args.repomd:
+        if Path(path).is_file():
+            keep |= set(repodata_files(Path(path).read_bytes()).values())
+    for asset in args.assets:
+        if asset not in keep:
+            print(asset)
 
 
 def state(arch, base='arch', repository='orchard'):
@@ -1371,6 +1410,14 @@ def main():
     sub.add_argument('--assets', nargs='*', default=[])
     sub.add_argument('--kept', help='kernels.json: package files that stay whatever the index says')
     sub.set_defaults(run=prune)
+    sub = commands.add_parser('repodata')
+    sub.add_argument('--repomd', required=True)
+    sub.add_argument('--type', default='primary')
+    sub.set_defaults(run=repodata)
+    sub = commands.add_parser('repodata-prune')
+    sub.add_argument('--repomd', nargs='+', required=True)
+    sub.add_argument('--assets', nargs='*', default=[])
+    sub.set_defaults(run=repodata_prune)
     sub = commands.add_parser('dropped')
     sub.add_argument('--base', choices=sorted(BASES), default='arch')
     sub.add_argument('--repository', choices=REPOSITORIES, default='orchard')

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Inside a fresh Fedora container: what a Fedora Remix system does. The
-# repository is added as the root lists it (/etc/yum.repos.d/orchard.repo, the
-# key from keys/) and every package of it has to install from it alone; dnf
-# refuses an index (repo_gpgcheck) or a package (gpgcheck) the key did not
-# sign. orchard's kernel packages conflict with each other and go one at a
+# repository under test is added as the root lists it (gpgcheck=1,
+# repo_gpgcheck=0, the key from keys/), under its own name, so that the
+# repository file each kernel package brings (/etc/yum.repos.d/orchard.repo,
+# the published repository) does not take its place, and every package of it
+# has to install from it alone; dnf refuses a package (gpgcheck) the key did
+# not sign. orchard's kernel packages conflict with each other and go one at a
 # time; on a system the Orchard installer did not set up (no
 # /etc/orchard/boot-entry) their scriptlets and file triggers write and keep
 # nothing.
@@ -13,23 +15,23 @@ set -euo pipefail
 [[ ${ORCHARD_SERVER%%:*} != https ]] || rpm -q --quiet ca-certificates
 key=/etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux
 install -Dm644 /repo/keys/orchardlinux-packages-rpm.asc "$key"
-cat > /etc/yum.repos.d/orchard.repo <<REPO
-[orchard]
-name=Orchard packages
+cat > /etc/yum.repos.d/orchard-under-test.repo <<REPO
+[orchard-under-test]
+name=Orchard packages under test
 baseurl=$ORCHARD_SERVER/fedora-\$basearch/
 gpgcheck=1
-repo_gpgcheck=1
+repo_gpgcheck=0
 gpgkey=file://$key
 REPO
-# Only this repository, so that each package installs from it alone; one it cannot read (an index
-# its key did not sign) fails the check instead of being skipped.
+# Only this repository, so that each package installs from it alone; one it cannot read fails the
+# check instead of being skipped.
 # The key's ID as rpm names it: the key alone in a scratch database.
 scratch=$(mktemp -d)
 rpmkeys --root "$scratch" --import "$key"
 signer=$(rpm --root "$scratch" -q --qf '%{VERSION}\n' gpg-pubkey)
 [[ -n $signer && $signer != *$'\n'* ]]
 rm -rf "$scratch"
-dnf=(dnf -y -q --repo=orchard --setopt=skip_if_unavailable=False)
+dnf=(dnf -y -q --repo=orchard-under-test --setopt=skip_if_unavailable=False)
 listed=$("${dnf[@]}" repoquery --qf '%{name}\n')
 mapfile -t names < <(sort -u <<<"$listed" | grep .)
 (( ${#names[@]} ))
@@ -45,6 +47,11 @@ for name in "${kernels[@]}"; do
   rpm -q --qf '%{RSAHEADER:pgpsig}\n' "$name" | grep -qi "key id [0-9a-f]*${signer: -8}\$"
   # The kernel package brings the repository's key: a system with orchard's kernel trusts it.
   rpm -qf "$key" | grep -q "^$name-"
+  # And the repository file, as Fedora's fedora-repos brings Fedora's: packages signed, the index not.
+  rpm -qf /etc/yum.repos.d/orchard.repo | grep -q "^$name-"
+  rpm -q --configfiles "$name" | grep -qx /etc/yum.repos.d/orchard.repo
+  grep -qx 'repo_gpgcheck=0' /etc/yum.repos.d/orchard.repo
+  grep -qx 'gpgcheck=1' /etc/yum.repos.d/orchard.repo
   if [[ -x /usr/lib/orchard/boot-entries ]]; then
     rpm -qf /usr/lib/orchard/boot-entries | grep -q "^$name-"
     /usr/lib/orchard/boot-entries sync | grep -q 'nothing to do'

@@ -31,6 +31,25 @@ to `main` publishes every changed version at once, so when merging, rename
   stable package installed later on edge (`pacman -S ladybird`) is swapped
   for its edge version at the next `pacman -Syu`.
 
+### Fedora: linux-orchard-apple-16k, linux-orchard-apple-4k, linux-orchard-dev-apple-16k, linux-orchard-dev-apple-4k (release 2)
+
+- The kernel packages bring Orchard's dnf repository file
+  (`/etc/yum.repos.d/orchard.repo`) with Fedora's own settings: every
+  package signed (`gpgcheck=1`), the index not checked (`repo_gpgcheck=0`).
+  The copy an earlier system wrote is replaced (kept as `orchard.repo.rpmorig`).
+  The repository's metadata now carries its checksum in its file names, so a
+  publish never overwrites a file `dnf` may be reading; a `dnf upgrade`
+  during a publish no longer fails.
+
+### [orchard] and [orchard-edge] (pacman)
+
+- `pacman -Syu` no longer fails with "signature … is invalid" when it runs
+  while the repository is being published. The repository's index
+  (`orchard.db`, `orchard.files`) is no longer signed, as Arch's own
+  repositories' indexes are not; every package stays signed and tablets
+  still require that. A release replaces its files one at a time, so an
+  index and its signature could be read from two different publishes.
+
 ### cellular-intel 0.r1797420500.g8989e14bace1-1
 
 - Select the Internet profile from the SIM's home network and the system

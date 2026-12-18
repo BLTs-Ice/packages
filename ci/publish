@@ -158,11 +158,19 @@ sign_pacman() {
   sudo chown -R "$(id -u):$(id -g)" "$1"
 }
 
-# The signed copy of each pacman repository: the files of repo-ARCH, the index
-# included, each signed, in orchard-ARCH (tools/pkgrepo signed-plan). Packages
-# first, then the index with its signatures, then what the release no longer
-# has goes. signed-by, the key's fingerprint, comes last, so a copy whose
-# signing with a new key stopped half way is signed again whole.
+# The signed copy of each pacman repository: the files of repo-ARCH in
+# orchard-ARCH, each package signed (tools/pkgrepo signed-plan). Packages
+# first, then the index, then what the release no longer has goes. signed-by,
+# the key's fingerprint, comes last, so a copy whose signing with a new key
+# stopped half way is signed again whole.
+#
+# The index (orchard.db, orchard.files) is not signed, as Arch's own
+# repositories' are not: tablets require each package's signature
+# (SigLevel = Required DatabaseOptional), and a release replaces its files one
+# at a time, so an index beside its signature could be read with the other's
+# old copy and refused as "signature is invalid" during a publish. The index
+# is the one file that changes; the packages it names never do (new versions
+# are new files, and the old ones stay until the index after next).
 for repository in orchard orchard-edge; do
 for arch in aarch64 armv7h; do
   if [[ $repository == orchard ]]; then source=repo-$arch title="Package repository: $arch, signed"
@@ -207,14 +215,11 @@ See the README for the whole pacman.conf entry."
     [[ " ${source_assets[*]} " != *" $file "* ]] || gh release download "$source" --pattern "$file" --dir "$work/index"
   done
   [[ -f $work/index/$db && -f $work/index/$files ]] || { echo "publish: $source lacks its index" >&2; exit 1; }
-  # The index, unless the copy has it already, signed with this key.
+  # The index, unless the copy has it already.
   index=1
-  if (( ! ${#resign[@]} )) && [[ " ${signed_assets[*]} " == *" $db.sig "* && " ${signed_assets[*]} " == *" $files.sig "* ]]; then
-    gh release download "$signed" --pattern "$db" --dir "$work/copy" 2>/dev/null || true
-    gh release download "$signed" --pattern "$files" --dir "$work/copy" 2>/dev/null || true
-    if cmp -s "$work/index/$db" "$work/copy/$db" && cmp -s "$work/index/$files" "$work/copy/$files"; then index=0; fi
-  fi
-  (( ! index )) || printf '%s\n' "index/$db" "index/$files" >> "$work/sign.list"
+  gh release download "$signed" --pattern "$db" --dir "$work/copy" 2>/dev/null || true
+  gh release download "$signed" --pattern "$files" --dir "$work/copy" 2>/dev/null || true
+  if cmp -s "$work/index/$db" "$work/copy/$db" && cmp -s "$work/index/$files" "$work/copy/$files"; then index=0; fi
   signed_now=$(grep -c . "$work/sign.list" || true)
   if (( signed_now )); then
     sign_pacman "$work"
@@ -223,7 +228,12 @@ See the README for the whole pacman.conf entry."
     shopt -u nullglob
     (( ! ${#uploads[@]} )) || gh release upload "$signed" --clobber "${uploads[@]}"
   fi
-  # The index and its signatures in one upload, built.json and kernels.json beside them.
+  # Index signatures of earlier publishes go before a new index comes: beside
+  # it, they would not match it.
+  for sig in "$db.sig" "$files.sig"; do
+    [[ " ${signed_assets[*]} " != *" $sig "* ]] || gh release delete-asset "$signed" "$sig" --yes
+  done
+  # The index, built.json and kernels.json beside it.
   (( ! index )) || gh release upload "$signed" --clobber "$work"/index/*
   mapfile -t signed_assets < <(gh release view "$signed" --json assets --jq '.assets[].name')
   mapfile -t plan < <(python3 "$repo/tools/pkgrepo" signed-plan --assets "${source_assets[@]}" --signed "${signed_assets[@]}")
@@ -390,14 +400,30 @@ See the README."
   rm -rf "$work"
 done
 
+# DIR/repomd.xml and DIR/primary.xml.gz: the index release TAG's repomd.xml and the primary metadata
+# it names (under its checksum name, or primary.xml.gz in an index from before), where TAG has them.
+old_primary() {
+  local name
+  gh release download "$1" --pattern repomd.xml --dir "$2" 2>/dev/null || return 0
+  name=$(python3 "$repo/tools/pkgrepo" repodata --repomd "$2/repomd.xml")
+  [[ -n $name ]] || return 0
+  gh release download "$1" --pattern "$name" --output "$2/primary.xml.gz" 2>/dev/null || true
+}
+
 # Fedora: one dnf repository per architecture (Fedora has no 32-bit ARM). dnf
 # asks BASEURL/repodata/repomd.xml and a release's files have no directories,
 # so the index is the release tagged fedora-ARCH/repodata (BASEURL
 # .../releases/download/fedora-ARCH/) and the packages the release
 # fedora-ARCH-rpms, which the index names by an absolute xml:base
-# (tools/pkgrepo tag). Packages and repomd.xml are signed with ORCHARD_RPM_KEY,
-# the private half of keys/orchardlinux-packages-rpm.asc, which every kernel
-# package installs as /etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux.
+# (tools/pkgrepo tag). Packages are signed with ORCHARD_RPM_KEY, the private
+# half of keys/orchardlinux-packages-rpm.asc, which every kernel package
+# installs as /etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux, beside the repository
+# file (gpgcheck=1, repo_gpgcheck=0, as Fedora's own repositories). The
+# metadata files carry their checksum in their names (createrepo_c's default),
+# so a new index never overwrites a file of the one before: repomd.xml, which
+# names them, is the one file a publish replaces. repomd.xml.asc is still
+# signed for systems whose repository file predates repo_gpgcheck=0, until
+# their kernel package update has replaced it.
 # shellcheck disable=SC2043 # one architecture: Fedora has no 32-bit ARM
 for arch in aarch64; do
   shopt -s nullglob
@@ -407,7 +433,7 @@ for arch in aarch64; do
   drop=()
   if gh release view "$tag" >/dev/null 2>&1; then
     probe=$(mktemp -d)
-    gh release download "$tag" --pattern primary.xml.gz --dir "$probe" 2>/dev/null || true
+    old_primary "$tag" "$probe"
     mapfile -t drop < <(python3 "$repo/tools/pkgrepo" dropped --base fedora "$probe/primary.xml.gz")
     rm -rf "$probe"
   fi
@@ -426,14 +452,15 @@ for arch in aarch64; do
     name=Orchard packages
     baseurl=https://github.com/$GH_REPO/releases/download/fedora-\$basearch/
     gpgcheck=1
-    repo_gpgcheck=1
+    repo_gpgcheck=0
     gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux
 
 See the README."
   fi
   work=$(mktemp -d)
   mkdir "$work/old" "$work/new"
-  for file in primary.xml.gz built.json kernels.json; do
+  old_primary "$tag" "$work/old"
+  for file in built.json kernels.json; do
     gh release download "$tag" --pattern "$file" --dir "$work/old" 2>/dev/null || true
   done
   [[ ! -f $work/old/built.json ]] || cp "$work/old/built.json" "$work/new/built.json"
@@ -454,8 +481,9 @@ See the README."
     -- bash /repo/ci/container-index-fedora "$arch" "https://github.com/$GH_REPO/releases/download/$rpms" "${names[@]}"
   sudo chown -R "$(id -u):$(id -g)" "$work/new"
   python3 "$repo/tools/pkgrepo" record --base fedora --files "$work/new" --kernels "$work/new/kernels.json" "$work/new/built.json" "${names[@]}"
-  # The packages first (signed now), the index last, repomd.xml and its signature at the very end:
-  # dnf that read the index before still finds its packages.
+  # The packages first (signed now), then the metadata (new names: nothing of the index before is
+  # overwritten), repomd.xml and its signature at the very end: dnf that read the index before still
+  # finds its metadata and packages.
   signed=()
   for name in "${names[@]}"; do
     signed+=("$work/new/$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["file"])' "$work/new/built.json" "$name")")
@@ -469,11 +497,19 @@ See the README."
   [[ ! -f $work/new/kernels.json ]] || index+=("$work/new/kernels.json")
   gh release upload "$tag" --clobber "${index[@]}"
   gh release upload "$tag" --clobber "$work/new/repodata/repomd.xml" "$work/new/repodata/repomd.xml.asc"
+  new_primary=$work/new/repodata/$(python3 "$repo/tools/pkgrepo" repodata --repomd "$work/new/repodata/repomd.xml")
   mapfile -t assets < <(gh release view "$rpms" --json assets --jq '.assets[].name')
   mapfile -t stale < <(python3 "$repo/tools/pkgrepo" prune --base fedora --kept "$work/new/kernels.json" \
-    --index "$work/new/repodata/primary.xml.gz" "$work/old/primary.xml.gz" --assets "${assets[@]}")
+    --index "$new_primary" "$work/old/primary.xml.gz" --assets "${assets[@]}")
   for asset in "${stale[@]}"; do
     gh release delete-asset "$rpms" "$asset" --yes
+  done
+  # The metadata neither this repomd.xml nor the one before names.
+  mapfile -t assets < <(gh release view "$tag" --json assets --jq '.assets[].name')
+  mapfile -t stale < <(python3 "$repo/tools/pkgrepo" repodata-prune \
+    --repomd "$work/new/repodata/repomd.xml" "$work/old/repomd.xml" --assets "${assets[@]}")
+  for asset in "${stale[@]}"; do
+    gh release delete-asset "$tag" "$asset" --yes
   done
   echo "Published to $tag and $rpms: ${names[*]}${drop[*]:+; removed: ${drop[*]}}"
   rm -rf "$work"
