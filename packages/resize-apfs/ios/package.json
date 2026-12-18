@@ -6,16 +6,16 @@
     "iphoneos-arm",
     "iphoneos-arm64"
   ],
-  "tag": "v0.6.3",
-  "version": "0.6.3",
+  "tag": "v0.6.4",
+  "version": "0.6.4",
   "files": {
     "iphoneos-arm": {
-      "url": "https://github.com/OrchardLinux/resize-apfs/releases/download/v0.6.3/resize-apfs_0.6.3_iphoneos-arm.deb",
-      "sha256": "c1b8d9491465a119e28d9b4faf79f21bd960064cece6ea12129e5d64abf9aa7a"
+      "url": "https://github.com/OrchardLinux/resize-apfs/releases/download/v0.6.4/resize-apfs_0.6.4_iphoneos-arm.deb",
+      "sha256": "ebba5a6207ce1631395268a106e949ed0255c14d7e7d7f41f336ebf1acddb395"
     },
     "iphoneos-arm64": {
-      "url": "https://github.com/OrchardLinux/resize-apfs/releases/download/v0.6.3/resize-apfs_0.6.3_iphoneos-arm64.deb",
-      "sha256": "aa672d290e13cbf1725eaec1d3222539e6548ff958a19ba589d9e9e4e88394e8"
+      "url": "https://github.com/OrchardLinux/resize-apfs/releases/download/v0.6.4/resize-apfs_0.6.4_iphoneos-arm64.deb",
+      "sha256": "9a829932b00cbdf9d4b3bfe6bc33fdb8529208ef3a26bde128e1690ec372e889"
     }
   }
 }

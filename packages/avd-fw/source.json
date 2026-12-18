@@ -1,9 +1,9 @@
 {
   "repository": "AsahiLinux/avd-fw",
-  "track": "releases",
-  "tag": "v0.2",
-  "version": "0.2",
-  "commit": "c870554fce20b9ee5ac46885c698d11e6a313948",
-  "url": "https://github.com/AsahiLinux/avd-fw/archive/c870554fce20b9ee5ac46885c698d11e6a313948.tar.gz",
-  "sha256": "9140b80ebdd0289d5956fd0b0beed7005ffb744e78b5136c6284e2d986f6eb13"
+  "tag": "v0.2.1",
+  "version": "0.2.1",
+  "commit": "5fad25b3108017abe77fcc40ece5176bc3c4ed91",
+  "url": "https://github.com/AsahiLinux/avd-fw/archive/5fad25b3108017abe77fcc40ece5176bc3c4ed91.tar.gz",
+  "sha256": "a47d40abc9733f6782e0fc716445d0f9af3e39361ccb2e3c32ecfff200f12126",
+  "track": "releases"
 }

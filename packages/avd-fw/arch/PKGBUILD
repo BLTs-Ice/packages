@@ -15,8 +15,8 @@
 # checksum when avd-fw tags a release (see ../source.json).
 
 pkgname=avd-fw
-_commit=c870554fce20b9ee5ac46885c698d11e6a313948
-pkgver=0.2
+_commit=5fad25b3108017abe77fcc40ece5176bc3c4ed91
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Open firmware for the Apple video decoder (AVD), the A12X/A12Z included"
 url="https://github.com/AsahiLinux/avd-fw"
@@ -27,7 +27,7 @@ makedepends=('clang' 'lld' 'llvm' 'meson' 'ninja')
 source=("avd-fw-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz"
         '0001-a12z-clover.patch'
         '0002-build-the-clover-variant.patch')
-sha256sums=('9140b80ebdd0289d5956fd0b0beed7005ffb744e78b5136c6284e2d986f6eb13'
+sha256sums=('a47d40abc9733f6782e0fc716445d0f9af3e39361ccb2e3c32ecfff200f12126'
             '9796dcbcc2501096bdb79a55481d24ccedadc8a0e2cfe0d171987ef4cca842e3'
             'ab0e69cf4ef6b2ee670860d6c87df1bd130832ec7588c0e960ce84875daae6b0')
 
