@@ -84,7 +84,7 @@ and tablets go back to Arch's build by the ordinary update.
 
 ## Using the repository
 
-The repository is signed ([docs/signing.md](docs/signing.md)). Trust its key
+The repository's packages are signed ([docs/signing.md](docs/signing.md)); its index is not, as Arch's is not. Trust its key
 once: install `orchard-keyring` from the repository's unsigned release, which
 has the same packages (list `[orchard]` with
 `Server = https://github.com/OrchardLinux/packages/releases/download/repo-$arch`
@@ -400,7 +400,7 @@ tablet stops with a dependency error and changes nothing.
 **Publishing.** One job writes the index, one run at a time. Packages are
 uploaded first and the index last; the package files of the previous index
 are kept, older ones removed. Each pacman release (`repo-ARCH`, unsigned) then
-gets its signed copy (`orchard-ARCH`) brought up to date, every file signed
+gets its signed copy (`orchard-ARCH`) brought up to date, every package signed
 with `ORCHARD_PACMAN_KEY` (docs/signing.md). Then a fresh Arch Linux ARM
 container per architecture installs `orchard-keyring` from the unsigned
 release, as an older tablet does, and Arch's `labwc`, `wlroots0.20` and

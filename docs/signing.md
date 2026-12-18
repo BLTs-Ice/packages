@@ -85,8 +85,14 @@ Each pacman repository is published twice:
 | `[orchard-edge]` | `orchard-edge-ARCH` | `repo-edge-ARCH` |
 
 The signed copy has the same package files and index as the unsigned
-release, and a detached signature beside each (`FILE.sig`, `orchard.db.sig`,
-`orchard.files.sig`), made with one ed25519 OpenPGP key:
+release, and a detached signature beside each package (`FILE.sig`), made with
+one ed25519 OpenPGP key. The index (`orchard.db`, `orchard.files`) is not
+signed, as Arch's own repositories' indexes are not: `DatabaseOptional` lets
+pacman read it without a signature, and every package it names must carry
+one. A release replaces its files one at a time, so a signed index could be
+read beside its signature from another publish and refused
+(`signature … is invalid`) while a publish runs. `ci/publish` deletes an
+earlier publish's index signatures before it uploads a new index.
 
 - Public half: `packages/orchard-keyring/arch/orchard.gpg`, fingerprint
   `3487317EC3E52603C54B6743B2E8B9F67D52036B`

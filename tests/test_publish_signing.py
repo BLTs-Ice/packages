@@ -103,11 +103,18 @@ class SignedPlan(unittest.TestCase):
 
     def test_only_what_lacks_a_file_or_a_signature(self):
         copy = ['a-1-1-aarch64.pkg.tar.zst', 'a-1-1-aarch64.pkg.tar.zst.sig', 'b-1-1-aarch64.pkg.tar.zst',
-                'orchard.db', 'orchard.db.sig', 'signed-by']
+                'orchard.db', 'signed-by']
         self.assertEqual(pkgrepo.signed_plan(self.RELEASE, copy), (['b-1-1-aarch64.pkg.tar.zst'], []))
 
+    def test_an_earlier_index_signature_goes(self):
+        # The index is not signed: a signature beside a new index would not match it.
+        copy = ['a-1-1-aarch64.pkg.tar.zst', 'a-1-1-aarch64.pkg.tar.zst.sig', 'b-1-1-aarch64.pkg.tar.zst',
+                'b-1-1-aarch64.pkg.tar.zst.sig', 'orchard.db', 'orchard.db.sig', 'orchard.files',
+                'orchard.files.sig', 'signed-by']
+        self.assertEqual(pkgrepo.signed_plan(self.RELEASE, copy), ([], ['orchard.db.sig', 'orchard.files.sig']))
+
     def test_another_key_signs_everything_again(self):
-        copy = [*self.RELEASE, *(name + '.sig' for name in self.RELEASE), 'signed-by']
+        copy = [*self.RELEASE, *(name + '.sig' for name in self.RELEASE if '.pkg.tar.' in name), 'signed-by']
         self.assertEqual(pkgrepo.signed_plan(self.RELEASE, copy), ([], []))
         self.assertEqual(pkgrepo.signed_plan(self.RELEASE, copy, resign=True)[0],
                          ['a-1-1-aarch64.pkg.tar.zst', 'b-1-1-aarch64.pkg.tar.zst'])
@@ -116,7 +123,8 @@ class SignedPlan(unittest.TestCase):
         copy = ['old-1-1-aarch64.pkg.tar.zst', 'old-1-1-aarch64.pkg.tar.zst.sig', 'kernels.json', 'signed-by',
                 'orchard.files.sig']
         self.assertEqual(pkgrepo.signed_plan(self.RELEASE, copy)[1],
-                         ['kernels.json', 'old-1-1-aarch64.pkg.tar.zst', 'old-1-1-aarch64.pkg.tar.zst.sig'])
+                         ['kernels.json', 'old-1-1-aarch64.pkg.tar.zst', 'old-1-1-aarch64.pkg.tar.zst.sig',
+                          'orchard.files.sig'])
 
 
 FAKE_GH = r'''#!/usr/bin/env bash
@@ -262,10 +270,11 @@ class SignedCopy(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         assets = self.assets('orchard-aarch64')
         self.assertEqual(assets, sorted([
-            'orchard.db', 'orchard.db.sig', 'orchard.files', 'orchard.files.sig', 'built.json', 'signed-by',
+            'orchard.db', 'orchard.files', 'built.json', 'signed-by',
             'a-1-1-aarch64.pkg.tar.zst', 'a-1-1-aarch64.pkg.tar.zst.sig',
             'labwc-1.0.20.2-1-aarch64.pkg.tar.zst', 'labwc-1.0.20.2-1-aarch64.pkg.tar.zst.sig']))
-        for name in ('orchard.db', 'orchard.files', 'a-1-1-aarch64.pkg.tar.zst', 'labwc-1.0.20.2-1-aarch64.pkg.tar.zst'):
+        self.assertEqual((self.work / 'releases/orchard-aarch64/orchard.db').read_bytes(), b'db 1')
+        for name in ('a-1-1-aarch64.pkg.tar.zst', 'labwc-1.0.20.2-1-aarch64.pkg.tar.zst'):
             self.assertTrue(self.verifies('orchard-aarch64', name), name)
         self.assertEqual((self.work / 'releases/orchard-aarch64/signed-by').read_text().strip(), self.key)
         # The unsigned release is left as it was: tablets with the old pacman.conf read it.
@@ -283,7 +292,7 @@ class SignedCopy(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('upload', self.log.read_text())
         self.assertIn('0 files signed', result.stdout)
-        # a moves to 1-2, built in this run (the artifact): only it and the index are signed.
+        # a moves to 1-2, built in this run (the artifact): only it is signed, and the new index comes.
         (source / 'a-1-1-aarch64.pkg.tar.zst').unlink()
         (source / 'a-1-2-aarch64.pkg.tar.zst').write_bytes(b'package a 2')
         (source / 'orchard.db').write_bytes(b'db 2')
@@ -291,15 +300,33 @@ class SignedCopy(unittest.TestCase):
         (self.work / 'artifacts/package-arch-aarch64-a/a-1-2-aarch64.pkg.tar.zst').write_bytes(b'package a 2')
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('3 files signed', result.stdout)
+        self.assertIn('1 files signed', result.stdout)
         assets = self.assets('orchard-aarch64')
         self.assertIn('a-1-2-aarch64.pkg.tar.zst.sig', assets)
         self.assertNotIn('a-1-1-aarch64.pkg.tar.zst', assets)
         self.assertNotIn('a-1-1-aarch64.pkg.tar.zst.sig', assets)
         self.assertTrue(self.verifies('orchard-aarch64', 'a-1-2-aarch64.pkg.tar.zst'))
-        self.assertTrue(self.verifies('orchard-aarch64', 'orchard.db'))
+        self.assertEqual((self.work / 'releases/orchard-aarch64/orchard.db').read_bytes(), b'db 2')
+        self.assertNotIn('orchard.db.sig', assets)
         self.assertNotIn('download repo-aarch64 --pattern a-1-2', self.log.read_text(), 'the artifact is used')
         self.assertNotEqual(signature, b'')
+
+    def test_an_earlier_index_signature_goes_before_the_new_index_comes(self):
+        source = self.first_release()
+        self.assertEqual(self.publish().returncode, 0)
+        copy = self.work / 'releases/orchard-aarch64'
+        (copy / 'orchard.db.sig').write_bytes(b'old signature')
+        (copy / 'orchard.files.sig').write_bytes(b'old signature')
+        (source / 'orchard.db').write_bytes(b'db 2')
+        self.log.write_text('')
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('orchard.db.sig', self.assets('orchard-aarch64'))
+        self.assertNotIn('orchard.files.sig', self.assets('orchard-aarch64'))
+        calls = self.log.read_text().splitlines()
+        deleted = next(i for i, c in enumerate(calls) if 'delete-asset orchard-aarch64 orchard.db.sig' in c)
+        uploaded = next(i for i, c in enumerate(calls) if c.startswith('gh release upload orchard-aarch64') and 'orchard.db' in c)
+        self.assertLess(deleted, uploaded)
 
     def test_a_copy_signed_with_another_key_is_signed_again(self):
         self.first_release()
@@ -307,7 +334,7 @@ class SignedCopy(unittest.TestCase):
         (self.work / 'releases/orchard-aarch64/signed-by').write_text('0' * 40 + '\n')
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('4 files signed', result.stdout)
+        self.assertIn('2 files signed', result.stdout)
         self.assertEqual((self.work / 'releases/orchard-aarch64/signed-by').read_text().strip(), self.key)
 
     def test_a_key_the_keyring_does_not_trust_signs_nothing(self):
