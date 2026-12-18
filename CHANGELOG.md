@@ -34,14 +34,6 @@ to `main` publishes every changed version at once, so when merging, rename
   had downloaded before. orchard-keyring is built again (release 2, no change)
   so that the index is signed in the publish right after this change.
 
-### Debian repositories (apt)
-
-- `apt update` no longer fails with a checksum mismatch when it runs while
-  the repository is being published. The signed `InRelease` now lists the
-  index by SHA-256 with `Acquire-By-Hash: yes`, as Debian's own archive does,
-  and apt fetches the index under its checksum, a file a publish never
-  overwrites. Nothing changes on installed systems.
-
 ### labwc 1:0.20.2-28
 
 - Tell the on-screen keyboard which window each text field is in, so each

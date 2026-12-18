@@ -323,12 +323,6 @@ done
 # (sources: URIs .../releases/download/debian-ARCH/, Suites ./). Its index is
 # signed with ORCHARD_APT_KEY, the private half of keys/orchardlinux-packages.gpg,
 # which every kernel package installs as /usr/share/keyrings/orchardlinux-packages.gpg.
-# InRelease says Acquire-By-Hash: yes, so apt fetches Packages by its SHA256 from
-# by-hash/SHA256/, the release tagged debian-ARCH/by-hash/SHA256 (a tag may hold
-# slashes, as fedora-ARCH/repodata): a file no later publish overwrites, so
-# InRelease is the one file apt reads that a publish replaces. The plain
-# Packages files stay for apt that asks for them; an index copy that neither
-# this InRelease nor the one before names goes.
 for arch in arm64 armhf; do
   shopt -s nullglob
   packages=("$artifacts"/package-debian-"$arch"-*/*.deb)
@@ -357,7 +351,7 @@ See the README."
   fi
   work=$(mktemp -d)
   mkdir "$work/old" "$work/new"
-  for file in Packages InRelease built.json kernels.json; do
+  for file in Packages built.json kernels.json; do
     gh release download "$tag" --pattern "$file" --dir "$work/old" 2>/dev/null || true
   done
   [[ ! -f $work/old/built.json ]] || cp "$work/old/built.json" "$work/new/built.json"
@@ -382,14 +376,7 @@ See the README."
   debs=("$work"/new/*.deb)
   shopt -u nullglob
   (( ! ${#debs[@]} )) || gh release upload "$tag" --clobber "${debs[@]}"
-  # The index copies by checksum, then the index: apt that read the one before still finds its
-  # index and packages.
-  hashes=$tag/by-hash/SHA256
-  if ! gh release view "$hashes" >/dev/null 2>&1; then
-    gh release create "$hashes" --latest=false --title "Package repository: Debian $arch, index by checksum" --notes \
-"The index files of the apt repository $tag under their SHA256, as InRelease names them (Acquire-By-Hash). Not a release to download by hand: apt reads it."
-  fi
-  gh release upload "$hashes" --clobber "$work"/new/by-hash/*
+  # The index last: apt that read the one before still finds its packages.
   index=("$work"/new/{Packages,Packages.gz,Release,InRelease,Release.gpg,built.json})
   [[ ! -f $work/new/kernels.json ]] || index+=("$work/new/kernels.json")
   gh release upload "$tag" --clobber "${index[@]}"
@@ -398,12 +385,6 @@ See the README."
     --index "$work/new/Packages" "$work/old/Packages" --assets "${assets[@]}")
   for asset in "${stale[@]}"; do
     gh release delete-asset "$tag" "$asset" --yes
-  done
-  mapfile -t assets < <(gh release view "$hashes" --json assets --jq '.assets[].name')
-  mapfile -t stale < <(python3 "$repo/tools/pkgrepo" by-hash-prune \
-    --release "$work/new/InRelease" "$work/old/InRelease" --assets "${assets[@]}")
-  for asset in "${stale[@]}"; do
-    gh release delete-asset "$hashes" "$asset" --yes
   done
   echo "Published to $tag: ${names[*]}${drop[*]:+; removed: ${drop[*]}}"
   rm -rf "$work"

@@ -37,13 +37,6 @@ into the secret and exists nowhere else.
   `keys/`.
 - The packages themselves are not signed, as in Debian: apt checks each one
   against the SHA-256 in the signed index.
-- `InRelease` lists SHA-256 only and says `Acquire-By-Hash: yes`, as Debian's
-  archive does: apt fetches `Packages` by its checksum
-  (`by-hash/SHA256/<sha256>`, the release `debian-ARCH/by-hash/SHA256`), a
-  file no publish overwrites, so a publish never leaves apt an index that
-  does not match the `InRelease` it read. Checked with apt in Debian trixie:
-  it fetches only `InRelease` and the `by-hash` copy, and falls back to the
-  plain name when the copy is missing.
 - `ci/container-verify-debian` trusts only `keys/orchardlinux-packages.gpg`.
 
 Replacing the key: generate a new one in a scratch keyring, pipe its armored
