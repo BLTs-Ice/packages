@@ -158,19 +158,11 @@ sign_pacman() {
   sudo chown -R "$(id -u):$(id -g)" "$1"
 }
 
-# The signed copy of each pacman repository: the files of repo-ARCH in
-# orchard-ARCH, each package signed (tools/pkgrepo signed-plan). Packages
-# first, then the index, then what the release no longer has goes. signed-by,
-# the key's fingerprint, comes last, so a copy whose signing with a new key
-# stopped half way is signed again whole.
-#
-# The index (orchard.db, orchard.files) is not signed, as Arch's own
-# repositories' are not: tablets require each package's signature
-# (SigLevel = Required DatabaseOptional), and a release replaces its files one
-# at a time, so an index beside its signature could be read with the other's
-# old copy and refused as "signature is invalid" during a publish. The index
-# is the one file that changes; the packages it names never do (new versions
-# are new files, and the old ones stay until the index after next).
+# The signed copy of each pacman repository: the files of repo-ARCH, the index
+# included, each signed, in orchard-ARCH (tools/pkgrepo signed-plan). Packages
+# first, then the index with its signatures, then what the release no longer
+# has goes. signed-by, the key's fingerprint, comes last, so a copy whose
+# signing with a new key stopped half way is signed again whole.
 for repository in orchard orchard-edge; do
 for arch in aarch64 armv7h; do
   if [[ $repository == orchard ]]; then source=repo-$arch title="Package repository: $arch, signed"
@@ -215,11 +207,14 @@ See the README for the whole pacman.conf entry."
     [[ " ${source_assets[*]} " != *" $file "* ]] || gh release download "$source" --pattern "$file" --dir "$work/index"
   done
   [[ -f $work/index/$db && -f $work/index/$files ]] || { echo "publish: $source lacks its index" >&2; exit 1; }
-  # The index, unless the copy has it already.
+  # The index, unless the copy has it already, signed with this key.
   index=1
-  gh release download "$signed" --pattern "$db" --dir "$work/copy" 2>/dev/null || true
-  gh release download "$signed" --pattern "$files" --dir "$work/copy" 2>/dev/null || true
-  if cmp -s "$work/index/$db" "$work/copy/$db" && cmp -s "$work/index/$files" "$work/copy/$files"; then index=0; fi
+  if (( ! ${#resign[@]} )) && [[ " ${signed_assets[*]} " == *" $db.sig "* && " ${signed_assets[*]} " == *" $files.sig "* ]]; then
+    gh release download "$signed" --pattern "$db" --dir "$work/copy" 2>/dev/null || true
+    gh release download "$signed" --pattern "$files" --dir "$work/copy" 2>/dev/null || true
+    if cmp -s "$work/index/$db" "$work/copy/$db" && cmp -s "$work/index/$files" "$work/copy/$files"; then index=0; fi
+  fi
+  (( ! index )) || printf '%s\n' "index/$db" "index/$files" >> "$work/sign.list"
   signed_now=$(grep -c . "$work/sign.list" || true)
   if (( signed_now )); then
     sign_pacman "$work"
@@ -228,12 +223,7 @@ See the README for the whole pacman.conf entry."
     shopt -u nullglob
     (( ! ${#uploads[@]} )) || gh release upload "$signed" --clobber "${uploads[@]}"
   fi
-  # Index signatures of earlier publishes go before a new index comes: beside
-  # it, they would not match it.
-  for sig in "$db.sig" "$files.sig"; do
-    [[ " ${signed_assets[*]} " != *" $sig "* ]] || gh release delete-asset "$signed" "$sig" --yes
-  done
-  # The index, built.json and kernels.json beside it.
+  # The index and its signatures in one upload, built.json and kernels.json beside them.
   (( ! index )) || gh release upload "$signed" --clobber "$work"/index/*
   mapfile -t signed_assets < <(gh release view "$signed" --json assets --jq '.assets[].name')
   mapfile -t plan < <(python3 "$repo/tools/pkgrepo" signed-plan --assets "${source_assets[@]}" --signed "${signed_assets[@]}")
