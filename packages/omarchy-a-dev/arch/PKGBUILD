@@ -23,7 +23,7 @@
 # versions is omarchy-a's /usr/lib/omarchy-a/package-install.
 
 pkgname=omarchy-a-dev
-pkgver=0.6.2.1437.g175ada476b7
+pkgver=0.6.2.1439.g8321ce3d163
 pkgrel=1
 pkgdesc='Omarchy A: the touch desktop for Apple A-chip devices, its configuration and system defaults'
 arch=('aarch64' 'armv7h')
@@ -133,7 +133,7 @@ makedepends=(gcc make pkgconf patch wayland libxkbcommon pango cairo systemd-lib
 conflicts=(omarchy power-profiles-daemon)
 provides=(power-profiles-daemon)
 install=omarchy-a.install
-_commit=175ada476b7e70ee136613bc56dccc25a34c9861
+_commit=8321ce3d16312528830dce02ec78b94e20827ee9
 _omarchy=e6aec9716dbb8748e0d4e66ff927cb7b04a2e17a
 source=("omarchy-a-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz"
         "wvkbd-0.20.tar.gz::https://git.sr.ht/~proycon/wvkbd/archive/v0.20.tar.gz"
@@ -141,7 +141,7 @@ source=("omarchy-a-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz"
         "https://files.pythonhosted.org/packages/d2/fc/c0a3f4c4eaa5a22fbef91713474666e13d0ea2a69c84532579490a9f2cc8/dbus_next-0.2.3-py3-none-any.whl"
         "omarchy-${_omarchy}.tar.gz::https://github.com/omacom/omarchy/archive/${_omarchy}.tar.gz")
 # The first is omarchy-a's release (tools/pkgrepo bump writes it).
-sha256sums=('18163d68ad5de359d0d0bbaee4660b03befa94b6d561a49cb28b5638f9615ea3'
+sha256sums=('47f100a1e3dd3fa404e87562b73caa06abdb31931541e4e034ade708a77f1124'
             '330e7d41e2ccf3f984af701c0d055d919cff66710dfe05ce9d77e4ae6e1adc16'
             'da91786d828b6a6e29b884bc510473939eda052658ebef87d7bdeafa6a8746f9'
             '58948f9aff9db08316734c0be2a120f6dc502124d9642f55e90ac82ffb16a18b'
