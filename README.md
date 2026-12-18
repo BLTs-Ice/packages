@@ -153,7 +153,9 @@ repository is the release named after it (`aarch64`, `armv7`).
 On Debian each architecture has a flat apt repository, the release
 `debian-ARCH` (`debian-arm64`, `debian-armhf`), signed with the key in
 `keys/orchardlinux-packages.gpg`. apt refuses an index that key did not sign.
-The Debian system lists it from the start; by hand:
+apt fetches its index by checksum (`Acquire-By-Hash`, from the release
+`debian-ARCH/by-hash/SHA256`), so a publish never changes a file apt is
+reading. The Debian system lists it from the start; by hand:
 
 ```sh
 wget -O /usr/share/keyrings/orchardlinux-packages.gpg \
