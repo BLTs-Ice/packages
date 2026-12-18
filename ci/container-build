@@ -149,6 +149,11 @@ if [[ -n ${ORCHARD_KEPT_IN_HOST:-} ]]; then
     trap 'for ((i = 0; i < ${#restore[@]}; i += 2)); do chown -R "${restore[i]}" "${restore[i+1]}"; done' EXIT
   fi
   chown builder: "$build"/* 2>/dev/null || true
+  # makepkg's own directory (BUILDDIR, ci/build-package): its src is the kept one.
+  if [[ -n ${BUILDDIR:-} ]]; then
+    mkdir -p "$BUILDDIR/$package"
+    chown builder: "$BUILDDIR" "$BUILDDIR/$package"
+  fi
 else
   if [[ $(stat -c %U "$build") != builder ]]; then chown -R builder: "$build"; else chown builder: "$build"/*; fi
   [[ ! -d /ccache || $(stat -c %U /ccache) == builder ]] || chown -R builder: /ccache

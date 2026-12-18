@@ -116,10 +116,20 @@ engine=$("$here/container" --engine)
 if [[ -n $tree ]]; then
   tree=$(cd "$tree" && pwd)
   kept=$tree/.orchard-out/packages/$package-$arch
-  mkdir -p "$kept/build" "$kept/ccache"
+  mkdir -p "$kept/build/src" "$kept/ccache"
   [[ -f $tree/.orchard-out/.gitignore ]] || printf '*\n' > "$tree/.orchard-out/.gitignore"
+  # A package directory an earlier build left there with makepkg's mode (no read or write):
+  # unreadable through the Mac's file sharing, so it is removed here, on the host.
+  [[ ! -e $kept/build/pkg ]] || { chmod -R u+rwx "$kept/build/pkg"; rm -rf "$kept/build/pkg"; }
   mounts+=(-v "$kept/ccache:/ccache:z" -e ORCHARD_KEPT_IN_HOST=1)
-  kept_build=(-v "$kept/build:/build/$package:z")
+  # makepkg's package directory stays in the container (BUILDDIR=/makepkg: its src is
+  # the kept one, its pkg the container's). makepkg takes every permission but search
+  # from it (chmod a-srw); through Podman's file sharing on a Mac (virtiofs) such a
+  # directory cannot even be looked up, and the build stopped there: "chmod: changing
+  # permissions of '/build/PACKAGE/pkg': No such file or directory", then "Permission
+  # denied" on the next build.
+  kept_build=(-v "$kept/build:/build/$package:z" -v "$kept/build/src:/makepkg/$package/src:z"
+              -e BUILDDIR=/makepkg)
 else
   mounts+=(-v "orchard-packages-ccache-$package-$arch:/ccache")
   kept_build=(-v "orchard-packages-build-$package-$arch:/build/$package")
