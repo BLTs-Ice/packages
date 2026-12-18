@@ -5,7 +5,11 @@
 #   container-index-debian scan          Packages of the .deb files here, to .new-packages
 #   container-index-debian sign ARCH     Packages.gz, Release, InRelease and Release.gpg for
 #                                        Packages, signed with APT_KEY (the private half of
-#                                        keys/orchardlinux-packages.gpg); refuses another key
+#                                        keys/orchardlinux-packages.gpg); refuses another key.
+#                                        Release lists SHA256 only and Acquire-By-Hash: yes, and
+#                                        by-hash/ holds Packages and Packages.gz under their
+#                                        SHA256: apt fetches InRelease and then the index by its
+#                                        checksum, a file no later publish overwrites
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
@@ -35,10 +39,17 @@ case $1 in
       -o APT::FTPArchive::Release::Label="Orchard packages" \
       -o APT::FTPArchive::Release::Architectures="$arch" \
       -o APT::FTPArchive::Release::Description="orchard's kernel and the platform's packages for Debian on Apple A-chip devices" \
+      -o APT::FTPArchive::Release::Acquire-By-Hash=yes \
+      -o APT::FTPArchive::MD5=false -o APT::FTPArchive::SHA1=false -o APT::FTPArchive::SHA512=false \
       release . > ../Release.new && mv ../Release.new Release)
     gpg --batch --yes --local-user "$signing" --clearsign -o "$index/InRelease" "$index/Release"
     gpg --batch --yes --local-user "$signing" --armor --detach-sign -o "$index/Release.gpg" "$index/Release"
     cp "$index"/Packages.gz "$index"/Release "$index"/InRelease "$index"/Release.gpg .
+    rm -rf by-hash
+    mkdir by-hash
+    for file in Packages Packages.gz; do
+      cp "$index/$file" "by-hash/$(sha256sum "$index/$file" | cut -d' ' -f1)"
+    done
     ;;
   *) echo "container-index-debian: scan or sign" >&2; exit 2 ;;
 esac

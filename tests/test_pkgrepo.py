@@ -1148,6 +1148,35 @@ Filename: ./linux-orchard-dev-apple-16k_20261214.0605-1_arm64.deb
 
 """
 
+
+    INRELEASE = """-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: OrchardLinux
+Acquire-By-Hash: yes
+Architectures: arm64
+SHA256:
+ {a}              422 Packages
+ {b}              319 Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQ
+-----END PGP SIGNATURE-----
+"""
+
+    def test_by_hash_keeps_what_either_inrelease_lists(self):
+        new = self.INRELEASE.format(a='1' * 64, b='2' * 64)
+        old = self.INRELEASE.format(a='3' * 64, b='4' * 64)
+        self.assertEqual(pkgrepo.release_hashes(new), {'1' * 64, '2' * 64})
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory, 'new'), Path(directory, 'old')]
+            paths[0].write_text(new)
+            paths[1].write_text(old)
+            output = io.StringIO()
+            with mock.patch('sys.stdout', output):
+                pkgrepo.by_hash_prune(SimpleNamespace(release=[str(p) for p in paths] + [str(Path(directory, 'none'))],
+                                                      assets=['1' * 64, '2' * 64, '3' * 64, '4' * 64, '5' * 64]))
+        self.assertEqual(output.getvalue().split(), ['5' * 64])
     def test_a_flat_repository_is_a_release_per_architecture(self):
         self.assertEqual(pkgrepo.tag('arm64', 'debian'), 'debian-arm64')
         self.assertEqual(pkgrepo.index_name('debian'), 'Packages')
