@@ -171,13 +171,18 @@ orchard's kernel packages install the keyring too.
 
 On Fedora the dnf repository is two releases, as dnf asks
 `BASEURL/repodata/repomd.xml` and a release's files have no directories: the
-index (`repomd.xml`, its signature `repomd.xml.asc`, `primary.xml.gz`,
-`filelists.xml.gz`, `other.xml.gz`, `built.json`, `kernels.json`) is the
-release tagged `fedora-aarch64/repodata`, and the packages are the release
-`fedora-aarch64-rpms`, which the index names by an absolute `xml:base`. No
-release is tagged `fedora-aarch64`. Packages and `repomd.xml` are signed with
-the key in `keys/orchardlinux-packages-rpm.asc`; dnf refuses either unsigned.
-Fedora Remix lists it from the start; by hand:
+index (`repomd.xml`, the metadata it names, each under its checksum
+(`<sha256>-primary.xml.gz`, `-filelists`, `-other`), `built.json`,
+`kernels.json`) is the release tagged `fedora-aarch64/repodata`, and the
+packages are the release `fedora-aarch64-rpms`, which the index names by an
+absolute `xml:base`. No release is tagged `fedora-aarch64`. Packages are
+signed with the key in `keys/orchardlinux-packages-rpm.asc` and dnf refuses
+one unsigned (`gpgcheck=1`); the index is not checked (`repo_gpgcheck=0`), as
+in Fedora's own repositories. A publish never overwrites a metadata file, so
+`repomd.xml` is the one file it replaces. orchard's kernel packages own
+`/etc/yum.repos.d/orchard.repo` (a `%config` file, as Fedora's
+`fedora-repos` owns Fedora's), so Fedora Remix has it from the start; by
+hand:
 
 ```sh
 curl -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux \
@@ -187,7 +192,7 @@ cat > /etc/yum.repos.d/orchard.repo <<'REPO'
 name=Orchard packages
 baseurl=https://github.com/OrchardLinux/packages/releases/download/fedora-$basearch/
 gpgcheck=1
-repo_gpgcheck=1
+repo_gpgcheck=0
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux
 REPO
 dnf install linux-orchard-apple-16k
@@ -417,10 +422,10 @@ indexes are signed with `ORCHARD_APK_KEY`, the private half of `keys/*.rsa.pub`
 key's signature, and the Alpine containers trust only that key. apt indexes
 (`Release`, `InRelease`, `Release.gpg`) are signed with `ORCHARD_APT_KEY`, the
 private half of `keys/orchardlinux-packages.gpg`; the Debian containers trust
-only that key. dnf's packages and `repomd.xml` are signed with
-`ORCHARD_RPM_KEY`, the private half of `keys/orchardlinux-packages-rpm.asc`;
-the Fedora container trusts only that key for the repository
-(`gpgcheck`, `repo_gpgcheck`).
+only that key. dnf's packages are signed with `ORCHARD_RPM_KEY`, the private
+half of `keys/orchardlinux-packages-rpm.asc` (`repomd.xml` too, as
+`repomd.xml.asc`, until systems' repository files have `repo_gpgcheck=0`);
+the Fedora container trusts only that key for the packages (`gpgcheck`).
 
 **Builders.** GitHub's free arm64 runners. Alpine packages build with abuild in
 Alpine's official image (the release Minimal Alpine, OrchardLinux/alpine,

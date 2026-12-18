@@ -23,4 +23,13 @@ package() {
 	cp -a "$srcdir"/usr "$pkgdir"/
 	# The repository's key (keys/ of this repository): a system with orchard's kernel trusts it.
 	install -Dm644 "$keys/orchardlinux-packages-rpm.asc" "$pkgdir/etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux"
+	# Orchard's dnf repository, which the package owns as Fedora's fedora-repos owns Fedora's: packages
+	# signed (gpgcheck), the index not (repo_gpgcheck=0), as Fedora's own. A %config file
+	# (ci/container-build-fedora): it takes over the copy an earlier root wrote (kept as .rpmorig).
+	install -d "$pkgdir/etc/yum.repos.d"
+	printf '%s\n' '[orchard]' 'name=Orchard packages' \
+		'baseurl=https://github.com/OrchardLinux/packages/releases/download/fedora-aarch64/' \
+		'gpgcheck=1' 'repo_gpgcheck=0' 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux' \
+		>"$pkgdir/etc/yum.repos.d/orchard.repo"
+	chmod 644 "$pkgdir/etc/yum.repos.d/orchard.repo"
 }

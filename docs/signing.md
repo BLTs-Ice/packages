@@ -58,12 +58,22 @@ secret `ORCHARD_RPM_KEY`, which only CI holds: it was generated straight into
 the secret, in a container's memory, and exists nowhere else.
 
 - `ci/publish` (`ci/container-index-fedora`) signs every package it
-  publishes (`rpmsign`, checked with the public key alone) and `repomd.xml`
-  (`repomd.xml.asc`), and refuses to run with a key other than the one in
-  `keys/`. Packages already published keep their signature.
-- `ci/container-verify-fedora` trusts only that key for the repository
-  (`gpgcheck=1`, `repo_gpgcheck=1`) and checks that each installed package
-  carries its signature.
+  publishes (`rpmsign`, checked with the public key alone), and refuses to
+  run with a key other than the one in `keys/`. Packages already published
+  keep their signature.
+- The index is not checked, as in Fedora's own repositories (`fedora-repos`:
+  `gpgcheck=1`, `repo_gpgcheck=0`): `repomd.xml` and its signature are two
+  files a release replaces one at a time, so a signed index could be read
+  beside the other publish's signature and refused. The repository file that
+  every kernel package owns (`/etc/yum.repos.d/orchard.repo`, `%config`) says
+  so, and takes over the copy an earlier root wrote (kept as `.rpmorig`).
+  `repomd.xml.asc` is still published, signed, for systems whose repository
+  file still has `repo_gpgcheck=1`, until their kernel package update has
+  replaced it.
+- `ci/container-verify-fedora` trusts only that key for the packages
+  (`gpgcheck=1`) and checks that each installed package carries its
+  signature, and that each kernel package brings the key and the repository
+  file.
 - Fedora's rpm enforces signatures on every install (`%_pkgverify_level`
   `all`): `rpm -i` of a kernel package into a root needs the key imported
   there first (`rpmkeys --root ROOT --import KEY`).

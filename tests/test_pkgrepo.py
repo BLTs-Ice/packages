@@ -81,7 +81,7 @@ class Recipes(unittest.TestCase):
             self.assertEqual(pkgrepo.recipe(name, 'debian')['version'], version + '-1')
             if 'armv7' not in platform:
                 self.assertEqual(pkgrepo.recipe(name, 'fedora')['arch'], ['aarch64'])
-                self.assertEqual(pkgrepo.recipe(name, 'fedora')['version'], version + '-1')
+                self.assertRegex(pkgrepo.recipe(name, 'fedora')['version'], rf'^{re.escape(version)}-[0-9]+$')
 
     def test_every_fedora_kernel_package_installs_the_repository_key_and_runs_boot_entries(self):
         # dnf refuses an index or package its key did not sign; the kernel package brings the key.
@@ -93,6 +93,12 @@ class Recipes(unittest.TestCase):
             text = (directory / 'recipe').read_text()
             self.assertIn('install -Dm644 "$keys/orchardlinux-packages-rpm.asc" '
                           '"$pkgdir/etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux"', text, directory)
+            # And the repository file, as Fedora's fedora-repos ships Fedora's: packages signed, the index
+            # not; byte for byte what a Fedora root lists (OrchardLinux/fedora build.py), so a root's copy
+            # is taken over without a .rpmorig.
+            self.assertIn("'gpgcheck=1' 'repo_gpgcheck=0' 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-orchardlinux'",
+                          text, directory)
+            self.assertIn('>"$pkgdir/etc/yum.repos.d/orchard.repo"', text, directory)
             for script in ('pretrans.lua', 'preun', 'posttrans', 'filetriggerin'):
                 self.assertEqual((directory / script).read_text(), (first / script).read_text(), directory)
         self.assertIn('rpm.execute("/usr/lib/orchard/boot-entries", "save")', (first / 'pretrans.lua').read_text())
@@ -1246,6 +1252,46 @@ class Fedora(unittest.TestCase):
             self.assertEqual((row['file'], row['bytes'], row['sha256']),
                              (f'{name}-{version}.aarch64.rpm', 3, hashlib.sha256(b'rpm').hexdigest()))
             self.assertIn(version, json.loads(kernels.read_text())[name])
+
+    REPOMD = """<?xml version="1.0" encoding="UTF-8"?>
+<repomd xmlns="http://linux.duke.edu/metadata/repo" xmlns:rpm="http://linux.duke.edu/metadata/rpm">
+  <revision>1</revision>
+  <data type="primary"><location href="repodata/{p}-primary.xml.gz"/></data>
+  <data type="filelists"><location href="repodata/{f}-filelists.xml.gz"/></data>
+  <data type="other"><location href="repodata/{o}-other.xml.gz"/></data>
+</repomd>
+"""
+
+    def test_repomd_names_the_metadata_by_checksum(self):
+        data = self.REPOMD.format(p='aa', f='bb', o='cc').encode()
+        self.assertEqual(pkgrepo.repodata_files(data), {
+            'primary': 'aa-primary.xml.gz', 'filelists': 'bb-filelists.xml.gz', 'other': 'cc-other.xml.gz'})
+        # An index from before (createrepo_c --simple-md-filenames) names them plainly.
+        self.assertEqual(pkgrepo.repodata_files(self.REPOMD.replace('{p}-', '').format(f='bb', o='cc').encode())['primary'],
+                         'primary.xml.gz')
+
+    def test_repodata_prune_keeps_what_either_repomd_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            new, old = Path(directory, 'new.xml'), Path(directory, 'old.xml')
+            new.write_text(self.REPOMD.format(p='n1', f='n2', o='n3'))
+            old.write_text(self.REPOMD.format(p='o1', f='o2', o='o3'))
+            assets = ['repomd.xml', 'repomd.xml.asc', 'built.json', 'kernels.json',
+                      'n1-primary.xml.gz', 'n2-filelists.xml.gz', 'n3-other.xml.gz',
+                      'o1-primary.xml.gz', 'o2-filelists.xml.gz', 'o3-other.xml.gz',
+                      'x1-primary.xml.gz', 'primary.xml.gz', 'filelists.xml.gz']
+            output = io.StringIO()
+            with mock.patch('sys.stdout', output):
+                pkgrepo.repodata_prune(SimpleNamespace(repomd=[str(new), str(old)], assets=assets))
+        # What neither names goes: the index before the one before (and, once an index from before has
+        # been replaced twice, its plain names).
+        self.assertEqual(output.getvalue().split(), ['x1-primary.xml.gz', 'primary.xml.gz', 'filelists.xml.gz'])
+
+    def test_the_published_index_is_read_through_repomd(self):
+        pages = {pkgrepo.server('aarch64', 'fedora') + '/repomd.xml': self.REPOMD.format(p='aa', f='bb', o='cc').encode(),
+                 pkgrepo.server('aarch64', 'fedora') + '/aa-primary.xml.gz': primary(self.PACKAGES)}
+        with mock.patch.object(pkgrepo, 'fetch', side_effect=lambda url, **_: pages[url]):
+            self.assertEqual(pkgrepo.published('aarch64', 'fedora'),
+                             {'linux-orchard-apple-16k': '0.4.0-1', 'linux-orchard-dev-apple-16k': '20261214.0605-1'})
 
     def test_prune_takes_only_rpms_of_neither_index(self):
         with tempfile.TemporaryDirectory() as directory:

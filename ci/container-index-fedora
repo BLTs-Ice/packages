@@ -6,9 +6,11 @@
 #       signs NAME... (the .rpm files built now; the others are signed already)
 #       with RPM_KEY, the private half of keys/orchardlinux-packages-rpm.asc
 #       (refuses another key), writes the index of every .rpm here to
-#       /work/repodata (repomd.xml, primary, filelists, other: plain names,
-#       gzip; each package located at BASEURL, the release of the packages)
-#       and signs repomd.xml as repomd.xml.asc.
+#       /work/repodata (repomd.xml, primary, filelists, other: each named by
+#       its checksum, createrepo_c's default, so a new index never overwrites
+#       a file of the one before; gzip; each package located at BASEURL, the
+#       release of the packages) and signs repomd.xml as repomd.xml.asc, for
+#       systems whose repository file still has repo_gpgcheck=1.
 set -euo pipefail
 arch=$1 baseurl=$2
 shift 2
@@ -39,5 +41,5 @@ for name in "$@"; do
     { rpmkeys --root "$keyring" --checksig -v "$file" >&2; exit 1; }
 done
 rm -rf repodata
-createrepo_c --quiet --simple-md-filenames --no-database --general-compress-type=gz --baseurl "${baseurl%/}/" .
+createrepo_c --quiet --no-database --general-compress-type=gz --baseurl "${baseurl%/}/" .
 gpg --batch --yes --local-user "$signing" --armor --detach-sign -o repodata/repomd.xml.asc repodata/repomd.xml

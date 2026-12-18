@@ -50,6 +50,10 @@ files=$work/files
     path=${path#"$pkgdir"}
     if [[ -d $pkgdir$path && ! -L $pkgdir$path ]]; then
       rpm -qf "$path" >/dev/null 2>&1 || printf '%%dir "%s"\n' "$path"
+    elif [[ $path == /etc/yum.repos.d/* ]]; then
+      # A repository file is configuration, as in Fedora's fedora-repos: an owner's change is kept
+      # (.rpmsave/.rpmnew), and a copy no package owned is taken over (kept as .rpmorig).
+      printf '%%config "%s"\n' "$path"
     else
       printf '"%s"\n' "$path"
     fi
