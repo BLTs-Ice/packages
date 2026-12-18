@@ -1,8 +1,8 @@
 # Written by tools/pkgrepo twins from ../../ladybird/arch/PKGBUILD: change
 # that recipe, not this one. ladybird-dev is ladybird built from the orchard branch of
-# OrchardLinux/ladybird ([orchard-edge]): it provides ladybird at its version and
-# conflicts with it, so installing it swaps ladybird out, and installing
-# ladybird again swaps it back. tools/pkgrepo edge moves the commit.
+# OrchardLinux/ladybird ([orchard-edge]): it provides, conflicts with and replaces
+# ladybird, so installing it or `pacman -Syu` on a tablet that lists
+# [orchard-edge] swaps ladybird out. tools/pkgrepo edge moves the commit.
 
 # Ladybird from OrchardLinux/ladybird: upstream Ladybird with the tablets'
 # changes on its `orchard` branch (touch input, the on-screen keyboard, the
@@ -13,7 +13,7 @@
 # (qtengine) reaches it.
 pkgname=ladybird-dev
 pkgver=2026.12.13.99421.gcb133f4da4d
-pkgrel=1
+pkgrel=2
 pkgdesc='Truly independent web browser, with touch input and the desktop theme'
 arch=('aarch64')
 url='https://github.com/OrchardLinux/ladybird'
@@ -138,3 +138,4 @@ package() {
 # The twin of ladybird.
 provides+=("ladybird=${pkgver}")
 conflicts+=(ladybird)
+replaces=(ladybird)

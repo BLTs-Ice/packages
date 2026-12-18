@@ -1,8 +1,8 @@
 # Written by tools/pkgrepo twins from ../../omaweb/arch/PKGBUILD: change
 # that recipe, not this one. omaweb-dev is omaweb built from the main branch of
-# OrchardLinux/omaweb ([orchard-edge]): it provides omaweb at its version and
-# conflicts with it, so installing it swaps omaweb out, and installing
-# omaweb again swaps it back. tools/pkgrepo edge moves the commit.
+# OrchardLinux/omaweb ([orchard-edge]): it provides, conflicts with and replaces
+# omaweb, so installing it or `pacman -Syu` on a tablet that lists
+# [orchard-edge] swaps omaweb out. tools/pkgrepo edge moves the commit.
 
 # Omaweb, the very light browser for Omarchy A's low-spec devices, from
 # OrchardLinux/omaweb, which keeps this recipe (pkgbuild/packages-recipe) and
@@ -13,7 +13,7 @@
 pkgname=omaweb-dev
 _commit=8d215caa21fd899f5643ff2f3e463d2532bffce6
 pkgver=0.1.1.116.g8d215caa21f
-pkgrel=1
+pkgrel=2
 pkgdesc="Very light touch browser for Omarchy A's low-spec devices (Qt Quick, WPE WebKit)"
 arch=('aarch64' 'armv7h')
 url='https://github.com/OrchardLinux/omaweb'
@@ -55,3 +55,4 @@ package() {
 # The twin of omaweb.
 provides+=("omaweb=${pkgver}")
 conflicts+=(omaweb)
+replaces=(omaweb)

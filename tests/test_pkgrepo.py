@@ -914,14 +914,16 @@ class Edge(unittest.TestCase):
                          f'https://github.com/{pkgrepo.REPOSITORY}/releases/download/repo-edge-aarch64')
         self.assertEqual(pkgrepo.index_name('arch', pkgrepo.EDGE), 'orchard-edge.db')
 
-    def test_a_twin_provides_and_conflicts_with_its_package_and_replaces_nothing(self):
+    def test_a_twin_provides_conflicts_with_and_replaces_its_package_only(self):
         for name in self.TWINS:
             release = pkgrepo.pin(name)['twin']
             text = pkgrepo.recipe(name)['text']
             epoch = '${epoch}:' if ':' in pkgrepo.recipe(release)['version'] else ''
             self.assertIn(f'provides+=("{release}={epoch}${{pkgver}}")', text)
             self.assertIn(f'conflicts+=({release})', text)
-            self.assertNotIn('replaces', text)
+            # It replaces its package, so an edge tablet's pacman -Syu swaps it in, and nothing else
+            # (not the package's own old names, such as mesa's mesa-orchard).
+            self.assertEqual(re.findall(r'^replaces(?:_[a-z0-9]+)?=\((.*?)\)', text, re.M | re.S), [release])
             self.assertEqual(pkgrepo.recipe(name)['arch'], pkgrepo.recipe(release)['arch'])
             self.assertIn(release, pkgrepo.relations(name, 'aarch64')[1])
             self.assertEqual(pkgrepo.recipe(name)['pkgver'], pkgrepo.tracked_pkgver(pkgrepo.pin(name)))
