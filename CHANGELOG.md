@@ -12,6 +12,20 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### libinput 1:1.33.1-1 (new), labwc 1:0.20.2-29
+
+- An Apple Magic Mouse scrolls like a finger on the screen: the content
+  follows the finger on the mouse's surface, and a flick (a finger that
+  leaves the mouse while still moving fast) glides on with the same
+  physics as a touch flick: no speed limit, flicks in a row build speed, a
+  hard brake at the end. A finger that slows down or stops before it lifts
+  doesn't glide, and a finger landing on the mouse stops a glide. A resting
+  or trembling finger moves nothing, fingers gripping the mouse's sides are
+  ignored, and two fingers on the surface don't scroll. Before, the surface
+  turned into coarse scroll-wheel steps, the wrong way round. Touchpads glide
+  the same way after a two-finger scroll. Clicks and ordinary scroll wheels
+  are unchanged. Needs the kernel's Magic Mouse driver with its corrected
+  surface size (orchard's dev kernels from 2026-12-18).
 ### [orchard] and [orchard-edge] (pacman)
 
 - `pacman -Syu` works again on tablets that stopped with "signature … is
