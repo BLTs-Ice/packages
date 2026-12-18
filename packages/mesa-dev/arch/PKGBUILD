@@ -1,8 +1,8 @@
 # Written by tools/pkgrepo twins from ../../mesa/arch/PKGBUILD: change
 # that recipe, not this one. mesa-dev is mesa built from the main branch of
-# OrchardLinux/mesa ([orchard-edge]): it provides mesa at its version and
-# conflicts with it, so installing it swaps mesa out, and installing
-# mesa again swaps it back. tools/pkgrepo edge moves the commit.
+# OrchardLinux/mesa ([orchard-edge]): it provides, conflicts with and replaces
+# mesa, so installing it or `pacman -Syu` on a tablet that lists
+# [orchard-edge] swaps mesa out. tools/pkgrepo edge moves the commit.
 
 # Mesa from OrchardLinux's fork, in the place of Arch's mesa package on every
 # board. On the 64-bit boards (aarch64), one build of:
@@ -44,7 +44,7 @@ epoch=1
 # Mesa's version, the commit's number on the fork's main branch (so that a
 # newer commit is a newer package), and the commit.
 pkgver=27.0.0.15.233707.g01c4f6e791f
-pkgrel=1
+pkgrel=2
 pkgdesc="Mesa from the OrchardLinux fork: OpenGL through Zink or in software, the asahi drivers (OpenGL and Vulkan) for the Apple A12 GPU, the Vulkan driver for the Apple PowerVR GPUs, OpenGL ES on the SGX543 of the 32-bit boards, and the desktop's GPU probe"
 url="https://github.com/OrchardLinux/mesa"
 license=('MIT')
@@ -173,3 +173,4 @@ package() {
 # The twin of mesa.
 provides+=("mesa=${epoch}:${pkgver}")
 conflicts+=(mesa)
+replaces=(mesa)

@@ -70,7 +70,10 @@ Omarchy's omarchy-dev is omarchy built from main. A twin's recipe is NAME's
 recipe with the twin's name, commit, version and checksum, written by
 `twins` (check refuses one that differs); it provides NAME at its version and
 conflicts with NAME, so installing it swaps NAME out and what depends on NAME
-stays satisfied. No replaces: nothing moves to a twin by itself. `edge` moves a
+stays satisfied. It also replaces NAME, so `pacman -Syu` on a tablet that
+lists [orchard-edge] (every edge tablet) swaps NAME for its twin by itself,
+with no network at first boot and no step of its own; a stable tablet does not
+list [orchard-edge] and never sees the twins. `edge` moves a
 twin to its source's newest main commit; `bump` runs it too. Its version is
 LASTRELEASE.COUNT.gSHA (tracked_pkgver): the source's newest release, the
 commit's number on main and its hash.
@@ -1211,9 +1214,9 @@ def selected_twins(repository=None, package=None):
 
 TWIN_HEADER = """# Written by tools/pkgrepo twins from ../../{release}/arch/PKGBUILD: change
 # that recipe, not this one. {name} is {release} built from the {branch} branch of
-# {repository} ([orchard-edge]): it provides {release} at its version and
-# conflicts with it, so installing it swaps {release} out, and installing
-# {release} again swaps it back. tools/pkgrepo edge moves the commit.
+# {repository} ([orchard-edge]): it provides, conflicts with and replaces
+# {release}, so installing it or `pacman -Syu` on a tablet that lists
+# [orchard-edge] swaps {release} out. tools/pkgrepo edge moves the commit.
 
 """
 
@@ -1233,7 +1236,7 @@ def twin_files(name, pkgrel):
     if text.count(released['sha256']) != 1:
         fail(f'{release}: the recipe does not name its archive checksum once, which its twin {name} needs')
     text = text.replace(released['sha256'], source['sha256'])
-    # Twins never replace: nothing moves to one by itself (mesa's replaces its old name, mesa-orchard).
+    # The package's own replaces are its old names (mesa's mesa-orchard); the twin replaces the package itself.
     text = re.sub(r'^replaces(_[a-z0-9]+)?=\(.*?\)\n', '', text, flags=re.M | re.S)
     text = TWIN_HEADER.format(name=name, release=release, repository=source['repository'],
                               branch=source.get('branch', 'main')) + text
@@ -1241,7 +1244,8 @@ def twin_files(name, pkgrel):
     # At the package's epoch where it has one (mesa's 1:, which what depends on mesa compares against).
     epoch = '${epoch}:' if re.search(r'^epoch=', text, re.M) else ''
     text = (text.rstrip('\n') +
-            f'\n\n# The twin of {release}.\nprovides+=("{release}={epoch}${{pkgver}}")\nconflicts+=({release})\n')
+            f'\n\n# The twin of {release}.\nprovides+=("{release}={epoch}${{pkgver}}")\nconflicts+=({release})\n'
+            f'replaces=({release})\n')
     # Every file the package's build takes (ci/container-build copies them into one flat directory):
     # its own (mesa's gpu-probe.c), its patches and tests, and its arch/ files.
     files = {}

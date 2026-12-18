@@ -1,8 +1,8 @@
 # Written by tools/pkgrepo twins from ../../omactivity/arch/PKGBUILD: change
 # that recipe, not this one. omactivity-dev is omactivity built from the main branch of
-# OrchardLinux/omactivity ([orchard-edge]): it provides omactivity at its version and
-# conflicts with it, so installing it swaps omactivity out, and installing
-# omactivity again swaps it back. tools/pkgrepo edge moves the commit.
+# OrchardLinux/omactivity ([orchard-edge]): it provides, conflicts with and replaces
+# omactivity, so installing it or `pacman -Syu` on a tablet that lists
+# [orchard-edge] swaps omactivity out. tools/pkgrepo edge moves the commit.
 
 # Omactivity, the touch-first task manager, from its repository's main branch.
 # The recipe is that repository's (pkgbuild/PKGBUILD), building the pinned
@@ -13,7 +13,7 @@
 pkgname=omactivity-dev
 _commit=c7cdd2172e739245413a6eedac4b0daca286b656
 pkgver=0.1.1.11.gc7cdd2172e7
-pkgrel=1
+pkgrel=2
 pkgdesc="Touch-first task manager for Omarchy"
 arch=('aarch64' 'armv7h')
 url='https://github.com/OrchardLinux/omactivity'
@@ -45,3 +45,4 @@ package() {
 # The twin of omactivity.
 provides+=("omactivity=${pkgver}")
 conflicts+=(omactivity)
+replaces=(omactivity)

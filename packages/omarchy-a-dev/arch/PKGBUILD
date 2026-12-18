@@ -1,8 +1,8 @@
 # Written by tools/pkgrepo twins from ../../omarchy-a/arch/PKGBUILD: change
 # that recipe, not this one. omarchy-a-dev is omarchy-a built from the main branch of
-# OrchardLinux/omarchy-a ([orchard-edge]): it provides omarchy-a at its version and
-# conflicts with it, so installing it swaps omarchy-a out, and installing
-# omarchy-a again swaps it back. tools/pkgrepo edge moves the commit.
+# OrchardLinux/omarchy-a ([orchard-edge]): it provides, conflicts with and replaces
+# omarchy-a, so installing it or `pacman -Syu` on a tablet that lists
+# [orchard-edge] swaps omarchy-a out. tools/pkgrepo edge moves the commit.
 
 # Omarchy A's own files: the touch desktop, its configuration and its system
 # defaults (https://github.com/OrchardLinux/omarchy-a), as upstream Omarchy's
@@ -24,7 +24,7 @@
 
 pkgname=omarchy-a-dev
 pkgver=0.6.2.1422.g22c503cb801
-pkgrel=1
+pkgrel=2
 pkgdesc='Omarchy A: the touch desktop for Apple A-chip devices, its configuration and system defaults'
 arch=('aarch64' 'armv7h')
 url='https://github.com/OrchardLinux/omarchy-a'
@@ -159,3 +159,4 @@ package() {
 # The twin of omarchy-a.
 provides+=("omarchy-a=${pkgver}")
 conflicts+=(omarchy-a)
+replaces=(omarchy-a)

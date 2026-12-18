@@ -12,6 +12,17 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### mesa-dev, ladybird-dev, omarchy-a-dev, omaweb-dev, omacam-dev, omactivity-dev (pkgrel 2)
+
+- Each edge package now replaces its stable package, so `pacman -Syu` on an
+  edge tablet swaps in the edge versions by itself. Before, a fresh edge
+  install kept the stable packages until a first-boot step that needs a
+  network moved it, and that step failed whenever Wi-Fi was not connected yet
+  (always, on a fresh install): the iPads kept the stable Mesa, which shows
+  the PowerVR GPU to Vulkan only on request, and Ladybird drew on the CPU. A
+  stable package installed later on edge (`pacman -S ladybird`) is swapped
+  for its edge version at the next `pacman -Syu`.
+
 ### cellular-intel 0.r1797420500.g8989e14bace1-1
 
 - Select the Internet profile from the SIM's home network and the system
