@@ -7,8 +7,8 @@
 # checksum when yay tags a release (see ../source.json).
 
 pkgname=yay
-_commit=0938a75e98e63648ebf6e22ece6b4a30ec11a907
-pkgver=13.1.0
+_commit=99b95e6445e94b003124b6a2bb1f53a04479005c
+pkgver=13.1.1
 pkgrel=1
 pkgdesc="Yet another yogurt. Pacman wrapper and AUR helper written in go."
 arch=('aarch64' 'armv7h')
@@ -20,7 +20,7 @@ optdepends=('sudo: privilege elevation'
             'doas: privilege elevation')
 makedepends=('go>=1.26')
 source=("yay-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz")
-sha256sums=('d72e2cbf65247ce16018ce46cb3e56e036e0f0003ee494bbbafe08f56e00cbaf')
+sha256sums=('57b5c07adb07c4e24a983ab936745126baaae636e08dc07578370853ef612dc2')
 
 build() {
   export GOPATH="${srcdir}/gopath"

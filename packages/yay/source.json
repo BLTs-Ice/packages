@@ -1,9 +1,9 @@
 {
   "repository": "Jguer/yay",
-  "track": "releases",
-  "tag": "v13.1.0",
-  "version": "13.1.0",
-  "commit": "0938a75e98e63648ebf6e22ece6b4a30ec11a907",
-  "url": "https://github.com/Jguer/yay/archive/0938a75e98e63648ebf6e22ece6b4a30ec11a907.tar.gz",
-  "sha256": "d72e2cbf65247ce16018ce46cb3e56e036e0f0003ee494bbbafe08f56e00cbaf"
+  "tag": "v13.1.1",
+  "version": "13.1.1",
+  "commit": "99b95e6445e94b003124b6a2bb1f53a04479005c",
+  "url": "https://github.com/Jguer/yay/archive/99b95e6445e94b003124b6a2bb1f53a04479005c.tar.gz",
+  "sha256": "57b5c07adb07c4e24a983ab936745126baaae636e08dc07578370853ef612dc2",
+  "track": "releases"
 }
