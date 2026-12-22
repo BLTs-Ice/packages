@@ -3,9 +3,9 @@
 # replaces linux-orchard-apple-16k: the dev channel is this package.
 # `tools/pkgrepo bump` moves it to a new dev build when its layer changed.
 pkgname=linux-orchard-dev-apple-16k
-_tag=dev-20261222.1143
+_tag=dev-20261222.1153
 _platform=apple-16k
-pkgver=20261222.1143
+pkgver=20261222.1153
 pkgrel=0
 pkgdesc="orchard's dev Linux kernel, modules, device trees and initrd for Apple A9 and later (16 KiB pages)"
 url="https://github.com/OrchardLinux/orchard"
@@ -33,6 +33,6 @@ package() {
 }
 
 sha512sums="
-4f136be3fef84d393ae671498b08c81159cf534f838195dfe310f5b5b2588846b03097e20a988093b6652c8f9664e0b63193ea28153c402ec39e96e7dbe8cc13  platform-$_platform-$pkgver.tar.gz
+e1c247cf05459115e73d69e53c7a243f52baea037369c3b863e889f62deea4c433df242deab3cccd1f82f360625e455f3ab68ffe1f0b006fa97ceb777b84537b  platform-$_platform-$pkgver.tar.gz
 47ca469dcbba17a569726363f0ff392336c679eda5d4c44602da938f17736990328f1887be6b3fa529aa64925ea53fff8edd1052b04f8a4e466c070c936b2174  $_key
 "
