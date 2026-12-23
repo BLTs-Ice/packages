@@ -12,6 +12,15 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### mesa 1:27.0.0.15-2, mesa-dev (pkgrel 2)
+
+- GPU acceleration (PowerVR and Asahi Vulkan, and Zink on top of them) keeps
+  working on 64-bit tablets after `pacman -Syu` upgrades `libdisplay-info` to
+  0.4.0 (`libdisplay-info.so.4`), instead of falling back to software
+  rendering (`llvmpipe`). Both `mesa` and `mesa-dev` now depend on
+  `libdisplay-info.so`, so future soname bumps trigger a rebuild instead of
+  breaking Vulkan silently (#132).
+
 ### omarchy-a 0.6.2-3, omarchy-a-dev (pkgrel 2)
 
 - The menu's Install Package and Install AUR Package entries open their

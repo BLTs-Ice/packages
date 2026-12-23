@@ -38,7 +38,7 @@ epoch=1
 # Mesa's version, the commit's number on the fork's main branch (so that a
 # newer commit is a newer package), and the commit.
 pkgver=27.0.0.15
-pkgrel=1
+pkgrel=2
 pkgdesc="Mesa from the OrchardLinux fork: OpenGL through Zink or in software, the asahi drivers (OpenGL and Vulkan) for the Apple A12 GPU, the Vulkan driver for the Apple PowerVR GPUs, OpenGL ES on the SGX543 of the 32-bit boards, and the desktop's GPU probe"
 url="https://github.com/OrchardLinux/mesa"
 license=('MIT')
@@ -46,8 +46,10 @@ arch=('aarch64' 'armv7h')
 options=('!lto' '!debug')
 depends=('expat' 'gcc-libs' 'glibc' 'libdrm' 'libglvnd' 'libx11' 'libxcb' 'libxext' 'libxshmfence' 'libxxf86vm'
          'wayland' 'zlib')
-# libLLVM.so: llvmpipe runs on the LLVM this was built with; makepkg records its version.
-depends_aarch64=('libdisplay-info' 'libLLVM.so' 'spirv-tools' 'systemd-libs' 'vulkan-icd-loader' 'zstd')
+# libdisplay-info.so, libLLVM.so: the Vulkan drivers and llvmpipe link the
+# sonames they were built against; makepkg records their versions so pacman
+# and ci/container-installable catch a bump instead of breaking Vulkan.
+depends_aarch64=('libdisplay-info.so' 'libLLVM.so' 'spirv-tools' 'systemd-libs' 'vulkan-icd-loader' 'zstd')
 makedepends=('bison' 'flex' 'libxfixes' 'libxkbcommon' 'libxrandr' 'meson' 'ninja' 'pkgconf' 'python-mako'
              'python-packaging' 'python-ply' 'python-yaml' 'wayland-protocols' 'xorgproto')
 # Clang and libclc compile the Vulkan driver's internal shaders at build time only.

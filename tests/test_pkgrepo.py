@@ -40,6 +40,16 @@ class Recipes(unittest.TestCase):
         for name in ('mesa', 'labwc', 'wlroots0.20', 'libqmi', 'wpewebkit'):
             self.assertTrue(pkgrepo.recipe(name)['version'].startswith('1:'), name)
 
+    def test_mesa_records_soname_dependencies_on_aarch64(self):
+        # The Vulkan drivers link libdisplay-info and llvmpipe links LLVM.
+        # Depending on their sonames lets makepkg record the built versions so
+        # pacman and ci/container-installable catch Arch soname bumps (#132).
+        for name in ('mesa', 'mesa-dev'):
+            needs = pkgrepo.relations(name, 'aarch64')[0]
+            self.assertIn('libdisplay-info.so', needs, name)
+            self.assertNotIn('libdisplay-info', needs, name)
+            self.assertIn('libLLVM.so', needs, name)
+
     def test_architectures(self):
         self.assertEqual(pkgrepo.recipe('mesa')['arch'], ['aarch64', 'armv7h'])
         self.assertEqual(pkgrepo.recipe('omacalc')['arch'], ['armv7h'])
