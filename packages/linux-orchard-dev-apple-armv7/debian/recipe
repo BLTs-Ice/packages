@@ -2,9 +2,9 @@
 # build, unchanged, with the maintainer scripts and triggers that run boot-entries.
 # ci/container-build-debian builds it. `tools/pkgrepo bump` moves it to a new dev build.
 pkgname=linux-orchard-dev-apple-armv7
-_tag=dev-20261223.0955
+_tag=dev-20261223.1026
 _platform=apple-armv7
-pkgver=20261223.0955
+pkgver=20261223.1026
 pkgrel=1
 pkgdesc="orchard's dev Linux kernel, modules, device trees and initrd for Apple 32-bit SoCs (A5 to A6X)"
 url="https://github.com/OrchardLinux/orchard"
@@ -15,7 +15,7 @@ conflicts="linux-orchard-apple-armv7, wireless-regdb"
 replaces="linux-orchard-apple-armv7, wireless-regdb"
 provides="wireless-regdb"
 source="$url/releases/download/$_tag/platform-$_platform.tar.gz"
-sha512sum=c326fbf82100d2d10cd254df054686f404394ee9a5d899ce48f0ae1d5c988f897186085ddc1c1755bfa527314ef1d06fefa8cd01def4e42cc40edb2a776edf85
+sha512sum=e2f6091a984bf7ad53f28ba80ac92c4fba6a3821194b8e4e30f3d0aec6e47336bcfc16bc14bc7d2387983ed33c3fcf465488517d803ffe61fd32480529ba48d4
 
 package() {
 	# The layer's usr/ is the package.
