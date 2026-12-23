@@ -18,7 +18,7 @@
 
 pkgname=omarchy-a
 pkgver=0.6.3
-pkgrel=1
+pkgrel=2
 pkgdesc='Omarchy A: the touch desktop for Apple A-chip devices, its configuration and system defaults'
 arch=('aarch64' 'armv7h')
 url='https://github.com/OrchardLinux/omarchy-a'
@@ -114,8 +114,18 @@ depends=(
 # 64-bit: Mesa from OrchardLinux's fork, the VA-API bridge and the firmware of
 # Asahi's AVD video decoder (avd-fw, which the A12X/A12Z's decoder loads), all
 # [orchard]'s; Omacalc and the Network Speed Test's client (/usr/lib/omarchy/speedtest)
-# from upstream Omarchy's repository, signed with its key.
-depends_aarch64=(mesa libva-v4l2-request avd-fw omarchy-keyring omacalc omarchy-speedtest)
+# from upstream Omarchy's repository, signed with its key. mise-bin is upstream
+# Omarchy's mise build: the Agents panel installs Claude, Codex and Grok through
+# it. It is 64-bit only because upstream publishes no ARMv7 mise.
+depends_aarch64=(
+  mesa
+  libva-v4l2-request
+  avd-fw
+  omarchy-keyring
+  omacalc
+  omarchy-speedtest
+  mise-bin
+)
 # Upstream Omarchy publishes nothing for ARMv7: both are [orchard]'s.
 depends_armv7h=(omacalc omarchy-speedtest)
 # The keyboard (wvkbd), the cursor helper (wtype) and the power daemon

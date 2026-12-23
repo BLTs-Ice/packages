@@ -75,6 +75,17 @@ class Recipes(unittest.TestCase):
         for name in ('omaweb', 'omacam'):
             self.assertRegex(common, rf'(?m)^  {name}$', name)
 
+    def test_omarchy_a_brings_mise_where_upstream_publishes_it(self):
+        omarchy_a = (ROOT / 'packages/omarchy-a/arch/PKGBUILD').read_text()
+        aarch64 = omarchy_a[omarchy_a.index('depends_aarch64='):omarchy_a.index('depends_armv7h=')]
+        armv7h = omarchy_a[omarchy_a.index('depends_armv7h='):omarchy_a.index('makedepends=')]
+        # The Agents panel installs its CLIs through mise. Upstream Omarchy
+        # publishes mise-bin for aarch64 only, so this cannot extend to ARMv7.
+        self.assertRegex(aarch64, r'(?m)^  mise-bin$')
+        self.assertNotRegex(armv7h, r'(?m)^  mise-bin$')
+        common = omarchy_a[omarchy_a.index('depends=('):omarchy_a.index('depends_aarch64=')]
+        self.assertNotRegex(common, r'(?m)^  mise-bin$')
+
     def test_the_kernel_packages_exist_for_every_base(self):
         for platform, arch, alpine, debian in (('apple-16k', 'aarch64', 'aarch64', 'arm64'),
                                                ('apple-4k', 'aarch64', 'aarch64', 'arm64'),

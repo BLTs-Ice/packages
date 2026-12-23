@@ -21,6 +21,14 @@ to `main` publishes every changed version at once, so when merging, rename
   `libdisplay-info.so`, so future soname bumps trigger a rebuild instead of
   breaking Vulkan silently (#132).
 
+### omarchy-a 0.6.3-2, omarchy-a-dev (pkgrel 2)
+
+- On 64-bit tablets, Agents → Add account can install Claude, Codex and Grok
+  instead of stopping at "installing the CLI failed": Omarchy A now brings
+  upstream Omarchy's mise package, which the panel installs them through.
+  Upstream publishes no ARMv7 mise, so there is no change on those tablets
+  (OrchardLinux/omarchy-a#403).
+
 ### omarchy-a 0.6.2-3, omarchy-a-dev (pkgrel 2)
 
 - The menu's Install Package and Install AUR Package entries open their
