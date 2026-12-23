@@ -38,7 +38,7 @@
 
 pkgname=wpewebkit
 epoch=1
-pkgver=2.54.5
+pkgver=2.54.6
 pkgrel=1
 pkgdesc="Embeddable web content engine"
 url="https://wpewebkit.org"
@@ -156,7 +156,7 @@ source=(
   0012-webgpu-wpe-presentation-sandbox-build.patch
   0020-touch-flick-physics.patch
 )
-sha256sums=('f9b8bad19d2873a5a433b2d69877319ad1d910cb10fce7d35e2ae8ac42f6f77c'
+sha256sums=('4f13364740c9fb2d406fb838f5d0369cfc7e9e8037fee5f42b3c7283ac36ffcb'
             '2c97d776ca89c7e77daf9f72f51bfcaf5aceda9dbd3e8a56381ea9073cad5060'
             '9ed629243243b08f34cc5672cc4e071292ce678ff0b6be5dfb5b8d31e7c0bc7e'
             '2de42d943e3598e460e78a932c516c24de04dc7767defd3d0bf1ea57aee2b1bf'
