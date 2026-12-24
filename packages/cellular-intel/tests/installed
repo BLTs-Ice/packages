@@ -30,7 +30,13 @@ for file in /etc/cellular/enabled /var/lib/cellular/activation-ticket.der \
             /var/lib/cellular/firmware/ios/bbticket.der; do
   test ! -e "$file"
   test ! -L "$file"
-  grep -Fxq "ConditionPathExists=$file" "$unit"
+done
+for condition in /etc/cellular/enabled /var/lib/cellular/activation-ticket.der; do
+  grep -Fxq "ConditionPathExists=$condition" "$unit"
+done
+# The modem's own files: added by hand, or copied from iOS by an install.
+for either in /var/lib/cellular/firmware/ios/bbticket.der /usr/lib/firmware/apple/ice17/bbticket.der; do
+  grep -Fxq "ConditionPathExists=|$either" "$unit"
 done
 link=/etc/systemd/system/multi-user.target.wants/cellular.service
 test ! -e "$link"
@@ -40,4 +46,5 @@ grep -Fq '"enabled_marker": false' <<<"$report"
 grep -Fq '"control_socket": false' <<<"$report"
 grep -Fq '"service": {}' <<<"$report"
 timeout -k 2 10 ./cellulard --check
-timeout -k 2 10 out/voice/d211-ims-media --selftest
+test -x out/voice/cellular-voice
+timeout -k 2 10 out/voice/cellular-ims-media --selftest
