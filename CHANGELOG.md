@@ -12,7 +12,7 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
-### cellular-intel 0.r1798075614.gfc802a18ee2d-1
+### cellular-intel 0.r1798102700.gd7d9fb9d5aa7-1
 
 - Calls over 2G and 3G have sound without a phone app. A call made over VoLTE
   or Wi-Fi Calling now also reaches a phone that has only 3G or 2G, and the
@@ -23,6 +23,8 @@ to `main` publishes every changed version at once, so when merging, rename
   OrchardLinux/linux#584.
 - While the screen is dark, calls come in over VoLTE, because Wi-Fi is off
   during sleep. Wi-Fi Calling returns when the phone is in use again.
+- After a call over 2G, VoLTE is back within seconds. Before, it could be
+  missing for up to two minutes.
 - The service reads the modem files that an Orchard installation copies from
   the phone's iOS. Only the activation ticket is added by hand, with
   `sudo cellular provision FILE`. Files that were added by hand keep working.
