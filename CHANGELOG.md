@@ -12,7 +12,7 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
-### cellular-intel 0.r1798070300.g8873ba67f05c-1
+### cellular-intel 0.r1798075614.gfc802a18ee2d-1
 
 - Calls over 2G and 3G have sound without a phone app. A call made over VoLTE
   or Wi-Fi Calling now also reaches a phone that has only 3G or 2G, and the
@@ -26,6 +26,11 @@ to `main` publishes every changed version at once, so when merging, rename
 - The service reads the modem files that an Orchard installation copies from
   the phone's iOS. Only the activation ticket is added by hand, with
   `sudo cellular provision FILE`. Files that were added by hand keep working.
+- Mobile data also works on networks that give out IPv6, alone or next to IPv4,
+  and when the network adds the operator's code to the access point name. No
+  network with IPv6 was at hand to test this.
+- The iPhone XR has a first profile for data and texts, without calls. Nobody
+  has tried it on a phone yet.
 - Restart the phone after this update.
 
 ### mesa 1:27.0.0.15-2, mesa-dev (pkgrel 2)

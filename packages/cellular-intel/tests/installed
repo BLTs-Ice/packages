@@ -35,9 +35,8 @@ for condition in /etc/cellular/enabled /var/lib/cellular/activation-ticket.der; 
   grep -Fxq "ConditionPathExists=$condition" "$unit"
 done
 # The modem's own files: added by hand, or copied from iOS by an install.
-for either in /var/lib/cellular/firmware/ios/bbticket.der /usr/lib/firmware/apple/ice17/bbticket.der; do
-  grep -Fxq "ConditionPathExists=|$either" "$unit"
-done
+grep -Fxq 'ConditionPathExists=|/var/lib/cellular/firmware/ios/bbticket.der' "$unit"
+grep -Fxq 'ConditionPathExistsGlob=|/usr/lib/firmware/apple/ice[0-9]*/bbticket.der' "$unit"
 link=/etc/systemd/system/multi-user.target.wants/cellular.service
 test ! -e "$link"
 test ! -L "$link"

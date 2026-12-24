@@ -26,7 +26,7 @@ packages are built for all four.
 | `labwc` | yes | yes | Labwc with the tablet patches: touch input fixes, bottom-edge swipe, session transitions, the overview, the glide after a finger scroll (a touchpad or a Magic Mouse) with the touch flicks' physics. Replaces Arch's `labwc`. |
 | `libinput` | yes | yes | Arch's libinput, where an Apple Magic Mouse scrolls from the finger on its surface as two fingers do on a touchpad: finger scrolling with a stop when the finger lifts (labwc glides on from it), a hold while a finger rests, natural scrolling by default, the kernel's emulated wheel dropped. Arch's `libinput-tools` installs beside it. Replaces Arch's `libinput`. |
 | `libqmi` | yes | yes | Arch's libqmi that also opens modems whose firmware lacks CTL Get Version Info (the iPhone 6's baseband), so ModemManager can use them. Replaces Arch's `libqmi`. |
-| `cellular-intel` | yes | - | [Experimental XMM7480 service](https://github.com/BLTs-Ice/cellular) for Intel A11 iPhones. Inactive on installation. Requires the IOSM transport and the phone's own signed modem files. Includes an offline diagnostic, `cellular doctor`. |
+| `cellular-intel` | yes | - | [Experimental cellular service](https://github.com/BLTs-Ice/cellular) for Intel A11 iPhones, with an untested profile for the iPhone XR. Inactive on installation. Requires the IOSM transport and the phone's own signed modem files. Includes an offline diagnostic, `cellular doctor`. |
 | `wpewebkit` | yes | yes | WPE WebKit for Omaweb. Touch scrolling flicks as on a tablet: no speed limit, chained flicks build speed, a finger stops the glide. Skia skips filter work outside the damaged region on both architectures. The bindings generator handles 32-bit Perl on armv7h. The aarch64 build supports WebGPU through wgpu-native (off unless the browser switches it on). Follows WebKit's stable releases from wpewebkit.org, checked against their checksums and signatures. Replaces Arch's `wpewebkit`. |
 | `qt6-declarative` | yes | yes | Arch's Qt Quick with touch flicks as on a tablet in every Qt Quick app: no flick speed limit, a short coast after each flick, flicks in a row build speed, content dragged past an edge stretches and springs back. Touches and clicks that reach a window more than 0.5 s late (it hung) are dropped, not replayed. Qt's private classes keep their layout. Pinned to qt6-base's exact version (QtQuick uses Qt's private API) and follows Arch Linux ARM's qt6-base, checked against Qt's published checksum. Replaces Arch's `qt6-declarative`. |
 | `libva-v4l2-request` | yes | - | VA-API on orchard's hardware video decoders. |
@@ -297,6 +297,7 @@ It reads the modem files that an Orchard installation copies from the phone's
 iOS. The owner adds only the activation ticket.
 The service uses `/var/lib/cellular` for persistent state and `/run/cellular`
 for runtime files. This version supports the XMM7480 on Intel A11 iPhones.
+The profile for the iPhone XR (XMM7560) is untested and has data and texts only.
 The provider selects the Internet APN from `mobile-broadband-provider-info`
 using the home network reported by the SIM. IMS uses the SIM's identity
 and the operator's provisioning. On a provisioned iPhone 8 or 8 Plus, new

@@ -1,12 +1,12 @@
 # Userspace only. IOSM and the voice transport are kernel features. Provisioning
 # stays on the target. No firmware, subscriber data or desktop applications.
 pkgname=cellular-intel
-_commit=8873ba67f05cde1b6c10b25eda4718de273d76e4
+_commit=fc802a18ee2d72684e2772eb601a9b9dd708eda6
 _phone=1818ab05ebf744abdb99de4353a35225ff7160f1
 _imsd=c3b7d01d433b5aca7e50cc5468dc11cd5646c44c
-pkgver=0.r1798070300.g8873ba67f05c
+pkgver=0.r1798075614.gfc802a18ee2d
 pkgrel=1
-pkgdesc='Experimental Intel cellular service for iPhones with an XMM7480 modem'
+pkgdesc='Experimental Intel cellular service for iPhones'
 arch=(aarch64)
 url='https://github.com/BLTs-Ice/cellular'
 license=('GPL-3.0-only' 'GPL-2.0-or-later' 'Apache-2.0' 'MIT')
@@ -26,7 +26,7 @@ source=("cellular-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz"
         "strongswan.signature::https://download.strongswan.org/strongswan-6.2.0.tar.bz2.sig")
 noextract=('vo-amrwbenc-0.1.3.tar.gz' 'strongswan-6.2.0.tar.bz2' 'strongswan.signature'
            'STRONGSWAN-RELEASE-PGP-KEY')
-sha256sums=('31537aa67d7e9e3995899511acf1f67f9626bd11eee7a289f8d8c60135f17bf2'
+sha256sums=('56268924b2963e499588784f2815ada8860106235f90205b9c0eb70fcca0ba6b'
             'a973f340e6faca75c9e5f772ed3d3249ab1d38fe7dd4162047c2e0023a25d572'
             'cdcd40dc57666871b4acfee2c0e8cd32d33dc492bdf3350de7dcb039077f9576'
             '5652b391e0f0e296417b841b02987d3fd33e6c0af342c69542cbb016a71d9d4e'
