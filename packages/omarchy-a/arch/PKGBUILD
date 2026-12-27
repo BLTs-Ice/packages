@@ -18,7 +18,7 @@
 
 pkgname=omarchy-a
 pkgver=0.6.3
-pkgrel=3
+pkgrel=4
 pkgdesc='Omarchy A: the touch desktop for Apple A-chip devices, its configuration and system defaults'
 arch=('aarch64' 'armv7h')
 url='https://github.com/OrchardLinux/omarchy-a'
@@ -86,6 +86,8 @@ depends=(
   iio-sensor-proxy
   xdg-desktop-portal
   xdg-desktop-portal-wlr
+  # Adwaita-dark, the theme omarchy-theme-set-gnome gives GTK 3 apps.
+  gnome-themes-extra
   feedbackd
   alsa-utils
   libpipewire
