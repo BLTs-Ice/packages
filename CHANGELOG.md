@@ -47,6 +47,17 @@ to `main` publishes every changed version at once, so when merging, rename
   has tried it on a phone yet.
 - Restart the phone after this update.
 
+### cellular-intel 0.r1798403912.gb0c0dad23700-1
+
+- The service can start the Intel modem in the iPhone 7 and 7 Plus with a
+  kernel that exposes its PCI slot (OrchardLinux/linux#510). It keeps the
+  modem powered when the SIM is removed so it can detect the card again.
+  The 7 Plus profile still needs a hardware test.
+- A modem restart reports when powering up the slot fails. The service
+  rejects truncated provisioning records and records with trailing bytes.
+- On modems that omit the SIM's identity, the service now reads it from
+  the card to set up mobile data.
+
 ### labwc 1:0.20.2-33
 
 - An app that is out of sight for 10 seconds (minimized, on another workspace

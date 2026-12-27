@@ -294,11 +294,18 @@ first release: Mesa (OrchardLinux/mesa has no release) and folio-touch
 helpers separately. It ships no firmware, activation tickets or desktop apps.
 It provides the Rust client `/usr/bin/cellular` and the disabled
 `cellular.service` unit, which starts `/usr/lib/cellular/cellulard`.
-It reads the modem files that an Orchard installation copies from the phone's
-iOS. The owner adds only the activation ticket.
 The service uses `/var/lib/cellular` for persistent state and `/run/cellular`
-for runtime files. This version supports the XMM7480 on Intel A11 iPhones.
-The profile for the iPhone XR (XMM7560) is untested and has data and texts only.
+for runtime files. On Intel iPhones it supports the following modems.
+
+- **iPhone 7 and 7 Plus (XMM7360).** The service powers up the PCI slot on
+  kernels with OrchardLinux/linux#510. Supply the phone's own ICE16 files and
+  activation ticket. The 7 Plus profile (D111) still needs a hardware test.
+- **iPhone 8, 8 Plus and X (XMM7480).** An Orchard installation copies the
+  modem files from iOS. The owner adds the activation ticket.
+- **iPhone XR (XMM7560).** The profile offers data and texts only. LTE
+  registration and sending a text worked. The fix for reading the SIM's
+  identity still needs a mobile data test on this phone.
+
 The provider selects the Internet APN from `mobile-broadband-provider-info`
 using the home network reported by the SIM. IMS uses the SIM's identity
 and the operator's provisioning. On a provisioned iPhone 8 or 8 Plus, new

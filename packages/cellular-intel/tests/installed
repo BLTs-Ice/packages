@@ -4,6 +4,10 @@ set -euo pipefail
 
 cd /usr/lib/cellular
 sha256sum --quiet -c SHA256SUMS
+# A package built without the XMM7360 profiles cannot start these modems.
+for board in d101 d111; do
+  test -s "devices/$board/modem.json"
+done
 test -x /usr/bin/cellular
 test ! -L /usr/bin/cellular
 test -x ./cellulard
