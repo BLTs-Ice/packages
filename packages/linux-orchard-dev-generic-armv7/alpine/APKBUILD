@@ -1,0 +1,38 @@
+# orchard's dev kernel for generic-armv7: the platform layer of orchard's newest dev
+# build, unchanged, with the apk scripts and trigger that run boot-entries. It
+# replaces linux-orchard-generic-armv7: the dev channel is this package.
+# `tools/pkgrepo bump` moves it to a new dev build when its layer changed.
+pkgname=linux-orchard-dev-generic-armv7
+_tag=dev-20261228.1108
+_platform=generic-armv7
+pkgver=20261228.1108
+pkgrel=0
+pkgdesc="orchard's dev Linux kernel, modules, device trees and initrd for 32-bit MediaTek MT8127 and Qualcomm MSM8974 boards"
+url="https://github.com/OrchardLinux/orchard"
+arch="armv7"
+license="GPL-2.0-only AND ISC AND GPL-3.0-or-later AND MIT AND BSD-3-Clause"
+# One kernel package per system: they share the kernel's and the hardware defaults' files.
+depends="!linux-orchard-generic-armv7"
+# It carries the regulatory database.
+replaces="wireless-regdb"
+options="!check !strip !tracedeps"
+install="$pkgname.pre-upgrade $pkgname.pre-deinstall"
+triggers="$pkgname.trigger=/usr/lib/modules/*:/usr/share/orchard:/usr/lib/orchard"
+# The repository's apk key (keys/ of this repository, copied beside the recipe):
+# a system with orchard's kernel trusts the Orchard repository.
+_key=orchardlinux-packages-6b1bb147.rsa.pub
+source="platform-$_platform-$pkgver.tar.gz::$url/releases/download/$_tag/platform-$_platform.tar.gz
+	$_key"
+builddir="$srcdir"
+
+package() {
+	# abuild unpacked the layer into $srcdir: its usr/ is the package.
+	mkdir -p "$pkgdir"
+	cp -a "$srcdir"/usr "$pkgdir"/
+	install -Dm644 "$srcdir/$_key" "$pkgdir/etc/apk/keys/$_key"
+}
+
+sha512sums="
+0c18c87b80cfcbf91fa33decf58f913bf6a924a64fd949e537b78aa302c064b1bd0f124c05f5d553c62f9f7f8c52b66df85013274e42b6b1310b6a3e77a54d83  platform-$_platform-$pkgver.tar.gz
+47ca469dcbba17a569726363f0ff392336c679eda5d4c44602da938f17736990328f1887be6b3fa529aa64925ea53fff8edd1052b04f8a4e466c070c936b2174  $_key
+"

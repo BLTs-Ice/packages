@@ -12,6 +12,23 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ## Unreleased
 
+### linux-orchard-dev-generic-armv7 20261228.1108-1, linux-orchard-generic-armv7 (new)
+
+- The Fire TV Stick 2nd generation and the Galaxy S5 get kernel updates. Their
+  kernel (Linux 7.4, modules, device trees and initrd) is now a package, so an
+  install puts it in as a package and every system update brings orchard's
+  newest one, which remakes the Fire TV Stick's boot image and the Galaxy S5's
+  boot entries. A system installed before keeps its kernel until it takes the
+  package once: `pacman -S --overwrite '/usr/*' linux-orchard-dev-generic-armv7`
+  (Alpine: `apk add linux-orchard-dev-generic-armv7`).
+  `linux-orchard-generic-armv7` follows orchard's releases from the first one
+  with these boards' kernel.
+
+### linux-orchard-apple-armv7 0.4.5-2, linux-orchard-dev-apple-armv7 20261228.1108-2 (Debian)
+
+- Replace the new 32-bit kernel packages above, so a Debian system has one
+  kernel package.
+
 ### fix-cortex-a53-843419 1-1 (new)
 
 - Programs no longer crash or misbehave at random on devices with Cortex-A53

@@ -89,7 +89,8 @@ class Recipes(unittest.TestCase):
     def test_the_kernel_packages_exist_for_every_base(self):
         for platform, arch, alpine, debian in (('apple-16k', 'aarch64', 'aarch64', 'arm64'),
                                                ('apple-4k', 'aarch64', 'aarch64', 'arm64'),
-                                               ('apple-armv7', 'armv7h', 'armv7', 'armhf')):
+                                               ('apple-armv7', 'armv7h', 'armv7', 'armhf'),
+                                               ('generic-armv7', 'armv7h', 'armv7', 'armhf')):
             name = 'linux-orchard-' + platform
             # Fedora has no 32-bit ARM (it ended armhfp with Fedora 37).
             self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine', 'debian'] + ([] if 'armv7' in platform else ['fedora']))
@@ -99,7 +100,7 @@ class Recipes(unittest.TestCase):
             version = pkgrepo.pin(name)['orchard']
             self.assertEqual(pkgrepo.recipe(name)['version'], version + '-1')
             self.assertRegex(pkgrepo.recipe(name, 'alpine')['version'], rf'^{re.escape(version)}-r[0-9]+$')
-            self.assertEqual(pkgrepo.recipe(name, 'debian')['version'], version + '-1')
+            self.assertRegex(pkgrepo.recipe(name, 'debian')['version'], rf'^{re.escape(version)}-[0-9]+$')
             if 'armv7' not in platform:
                 self.assertEqual(pkgrepo.recipe(name, 'fedora')['arch'], ['aarch64'])
                 self.assertRegex(pkgrepo.recipe(name, 'fedora')['version'], rf'^{re.escape(version)}-[0-9]+$')
@@ -163,6 +164,12 @@ class Recipes(unittest.TestCase):
                 found = re.search(rf'^{key}="(.*)"$', text, re.M).group(1)
                 self.assertEqual({word.strip() for word in found.split(',')} - {'wireless-regdb'}, others, (name, key))
 
+    def test_every_alpine_description_fits_abuild(self):
+        # abuild refuses a pkgdesc longer than 128 characters.
+        for path in sorted((ROOT / 'packages').glob('*/alpine/APKBUILD')):
+            for desc in re.findall(r'^pkgdesc="(.*)"$', path.read_text(), re.M):
+                self.assertLessEqual(len(desc), 128, path)
+
     def test_every_alpine_kernel_package_installs_the_repository_key(self):
         # A system with orchard's kernel trusts the repository: apk refuses an index it does not trust.
         key = next((ROOT / 'keys').glob('*.rsa.pub'))
@@ -176,7 +183,7 @@ class Recipes(unittest.TestCase):
 
     def test_every_kernel_package_runs_the_same_hooks_and_trigger(self):
         first = ROOT / 'packages/linux-orchard-apple-16k'
-        for other in ('apple-4k', 'apple-armv7'):
+        for other in ('apple-4k', 'apple-armv7', 'generic-armv7', 'dev-generic-armv7'):
             directory = ROOT / 'packages' / ('linux-orchard-' + other)
             for hook in ('05-orchard-boot-entries-save.hook', '95-orchard-boot-entries.hook'):
                 self.assertEqual((directory / 'arch' / hook).read_text(), (first / 'arch' / hook).read_text())
@@ -283,6 +290,15 @@ class Plan(unittest.TestCase):
         with mock.patch.object(pkgrepo, 'waiting', lambda name: False):
             builds = {(b['package'], b['arch']) for b in pkgrepo.json.loads(self.plan({})['all'])['include']}
         self.assertLessEqual({('omarchy-a', 'aarch64'), ('omarchy-a', 'armv7h')}, builds)
+
+    def test_a_kernel_package_waiting_for_its_platforms_first_release_is_not_built(self):
+        # No orchard release has generic-armv7's layer yet; its dev kernel builds.
+        self.assertTrue(pkgrepo.waiting('linux-orchard-generic-armv7'))
+        self.assertFalse(pkgrepo.waiting('linux-orchard-apple-armv7'))
+        builds = {(b['package'], b['base']) for b in pkgrepo.json.loads(self.plan({})['all'])['include']}
+        self.assertNotIn('linux-orchard-generic-armv7', {name for name, _ in builds})
+        for base in ('arch', 'alpine', 'debian'):
+            self.assertIn(('linux-orchard-dev-generic-armv7', base), builds)
 
     def test_a_long_build_gets_more_time(self):
         with mock.patch.dict(pkgrepo.TIMEOUTS, {'mesa': 300}):
@@ -474,9 +490,9 @@ class Orchard(unittest.TestCase):
             shutil.copytree(ROOT / 'packages' / name, self.packages / name)
         self.fetched = []
 
-    def release(self, version):
-        """orchard release VERSION's assets, as fetch serves them."""
-        layers = {f'platform-{p}.tar.gz': f'layer {p}'.encode() for p in ('apple-16k', 'apple-4k', 'apple-armv7')}
+    def release(self, version, platforms=('apple-16k', 'apple-4k', 'apple-armv7')):
+        """orchard release VERSION's assets (PLATFORMS' layers), as fetch serves them."""
+        layers = {f'platform-{p}.tar.gz': f'layer {p}'.encode() for p in platforms}
         sums = ''.join(f'{hashlib.sha256(data).hexdigest()}  ./{name}\n' for name, data in layers.items()).encode()
         base = f'https://github.com/OrchardLinux/orchard/releases/download/v{version}/'
 
@@ -561,6 +577,30 @@ class Orchard(unittest.TestCase):
             self.assertEqual(self.bump(repository='OrchardLinux/omarchy-a', tag='v9.9.9'), 'moved=\n')
         self.assertEqual(self.pinned(), before)
         self.assertEqual(self.fetched, [])
+
+    def test_a_platform_newer_than_the_release_waits_for_one_that_has_it(self):
+        shutil.copytree(ROOT / 'packages/linux-orchard-generic-armv7', self.packages / 'linux-orchard-generic-armv7')
+        waiting = 'linux-orchard-generic-armv7'
+        with self.releases('v9.1.0'), self.release('9.1.0'):
+            # Its release has no platform-generic-armv7.tar.gz: the others move, it waits.
+            self.assertEqual(self.bump(), 'moved=' + ' '.join(KERNELS) + '\n')
+        with mock.patch.object(pkgrepo, 'PACKAGES', self.packages):
+            self.assertEqual(pkgrepo.pin(waiting)['orchard'], pkgrepo.UNRELEASED)
+            self.assertTrue(pkgrepo.waiting(waiting))
+        with self.releases('v9.2.0'), self.release('9.2.0', ('apple-16k', 'apple-4k', 'apple-armv7', 'generic-armv7')):
+            self.assertEqual(self.bump(), 'moved=' + ' '.join(sorted(KERNELS + (waiting,))) + '\n')
+        with mock.patch.object(pkgrepo, 'PACKAGES', self.packages):
+            self.assertFalse(pkgrepo.waiting(waiting))
+            self.assertEqual(pkgrepo.recipe(waiting)['version'], '9.2.0-1')
+            self.assertEqual(pkgrepo.recipe(waiting, 'alpine')['version'], '9.2.0-r0')
+            self.assertEqual(pkgrepo.recipe(waiting, 'debian')['version'], '9.2.0-1')
+            self.assertIn(hashlib.sha512(b'layer generic-armv7').hexdigest(), pkgrepo.recipe(waiting, 'alpine')['text'])
+            self.assertIn(hashlib.sha256(b'layer generic-armv7').hexdigest(), pkgrepo.recipe(waiting)['text'])
+            self.assertNotIn('0' * 64, pkgrepo.recipe(waiting)['text'])
+
+    def test_a_released_platform_missing_from_a_release_still_fails(self):
+        with self.releases('v9.1.0'), self.release('9.1.0', ('apple-16k', 'apple-4k')), self.assertRaises(SystemExit):
+            self.bump()
 
     def test_assets_still_uploading_wait_for_the_next_run(self):
         def fetch(url, **_):
@@ -751,7 +791,8 @@ if __name__ == '__main__':
     unittest.main()
 
 
-DEV = ('linux-orchard-dev-apple-16k', 'linux-orchard-dev-apple-4k', 'linux-orchard-dev-apple-armv7')
+DEV = ('linux-orchard-dev-apple-16k', 'linux-orchard-dev-apple-4k', 'linux-orchard-dev-apple-armv7',
+       'linux-orchard-dev-generic-armv7')
 
 
 class OrchardDev(unittest.TestCase):
@@ -760,14 +801,14 @@ class OrchardDev(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.packages = Path(directory.name)
-        for name in DEV + KERNELS:
+        for name in DEV + KERNELS + ('linux-orchard-generic-armv7',):
             shutil.copytree(ROOT / 'packages' / name, self.packages / name)
         self.fetched = []
 
     def build(self, tag, layers=None, newest=None):
         """orchard's dev build TAG, as fetch serves it; dev/latest.json names NEWEST (TAG)."""
         layers = layers or {f'platform-{p}.tar.gz': f'dev layer {p}'.encode()
-                            for p in ('apple-16k', 'apple-4k', 'apple-armv7')}
+                            for p in ('apple-16k', 'apple-4k', 'apple-armv7', 'generic-armv7')}
         sums = ''.join(f'{hashlib.sha256(data).hexdigest()}  ./{name}\n' for name, data in layers.items()).encode()
         releases = 'https://github.com/OrchardLinux/orchard/releases/download/'
         pointer = json.dumps({'name': newest or tag}).encode()
@@ -790,7 +831,7 @@ class OrchardDev(unittest.TestCase):
         return moved, out.getvalue()
 
     def test_the_dev_packages_replace_the_kernel_packages_on_both_bases(self):
-        for platform in ('apple-16k', 'apple-4k', 'apple-armv7'):
+        for platform in ('apple-16k', 'apple-4k', 'apple-armv7', 'generic-armv7'):
             name = 'linux-orchard-dev-' + platform
             self.assertEqual(pkgrepo.bases(name), ['arch', 'alpine', 'debian'] + ([] if 'armv7' in platform else ['fedora']))
             self.assertEqual(pkgrepo.recipe(name)['arch'], pkgrepo.recipe('linux-orchard-' + platform)['arch'])
@@ -841,7 +882,7 @@ class OrchardDev(unittest.TestCase):
     def test_only_a_changed_layer_moves_its_package(self):
         with self.build('dev-20991231.2359'):
             self.follow()
-        changed = {f'platform-{p}.tar.gz': f'dev layer {p}'.encode() for p in ('apple-16k', 'apple-4k', 'apple-armv7')}
+        changed = {f'platform-{p}.tar.gz': f'dev layer {p}'.encode() for p in ('apple-16k', 'apple-4k', 'apple-armv7', 'generic-armv7')}
         changed['platform-apple-armv7.tar.gz'] = b'new armv7 kernel'
         with self.build('dev-21000101.0000', changed):
             moved, _ = self.follow()

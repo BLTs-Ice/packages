@@ -5,14 +5,14 @@ pkgname=linux-orchard-dev-apple-armv7
 _tag=dev-20261228.1108
 _platform=apple-armv7
 pkgver=20261228.1108
-pkgrel=1
+pkgrel=2
 pkgdesc="orchard's dev Linux kernel, modules, device trees and initrd for Apple 32-bit SoCs (A5 to A6X)"
 url="https://github.com/OrchardLinux/orchard"
 arch="armhf"
 # One kernel package per system: they share the kernel's and the hardware defaults' files.
 # It carries the regulatory database.
-conflicts="linux-orchard-apple-armv7, wireless-regdb"
-replaces="linux-orchard-apple-armv7, wireless-regdb"
+conflicts="linux-orchard-apple-armv7, linux-orchard-generic-armv7, linux-orchard-dev-generic-armv7, wireless-regdb"
+replaces="linux-orchard-apple-armv7, linux-orchard-generic-armv7, linux-orchard-dev-generic-armv7, wireless-regdb"
 provides="wireless-regdb"
 source="$url/releases/download/$_tag/platform-$_platform.tar.gz"
 sha512sum=a9913ab6bd76450407e2afc6580cb2b762f53a00bcb6495716d52fbd60880a7abd29179aaa1f5889673df89b9ae6eed23622b1639c295ce99fc1918cde488479
