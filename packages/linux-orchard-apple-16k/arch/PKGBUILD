@@ -6,7 +6,7 @@
 
 pkgname=linux-orchard-apple-16k
 _platform=apple-16k
-pkgver=0.4.5
+pkgver=0.4.6
 pkgrel=1
 pkgdesc="orchard's Linux kernel, modules, device trees and initrd for Apple A9 and later (16 KiB pages)"
 arch=('aarch64')
@@ -20,7 +20,7 @@ source=("platform-${_platform}-${pkgver}.tar.gz::${url}/releases/download/v${pkg
         '05-orchard-boot-entries-save.hook'
         '95-orchard-boot-entries.hook')
 noextract=("platform-${_platform}-${pkgver}.tar.gz")
-sha256sums=('c59990dcb909aec165e40cd653bf879bb8a65bf0d9f1ace01193e42080d1ba95'
+sha256sums=('8a7dcd0167a8f4ff46da03d1b1bb62598d139c001923a9f7e5d6af2363f204a7'
             'e8933219691a50afe1d6943fae2df044a2c2fc3017b507f1a4e704cf0842615b'
             'fcc8693f613532d57e20f01512413b5572498af863b794750b4dd6fcff28ca2c')
 

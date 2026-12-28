@@ -5,7 +5,7 @@
 # and checksum (`tools/pkgrepo orchard-release VERSION` writes both).
 pkgname=linux-orchard-generic-armv7
 _platform=generic-armv7
-pkgver=0
+pkgver=0.4.6
 pkgrel=1
 pkgdesc="orchard's Linux kernel, modules, device trees and initrd for 32-bit MediaTek MT8127 and Qualcomm MSM8974 boards"
 url="https://github.com/OrchardLinux/orchard"
@@ -16,7 +16,7 @@ conflicts="linux-orchard-apple-armv7, linux-orchard-dev-apple-armv7, linux-orcha
 replaces="linux-orchard-apple-armv7, linux-orchard-dev-apple-armv7, linux-orchard-dev-generic-armv7, wireless-regdb"
 provides="wireless-regdb"
 source="$url/releases/download/v$pkgver/platform-$_platform.tar.gz"
-sha512sum=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+sha512sum=fac69de4e489b8fe1cb96f0c7bb12d71fb48939b2b96f8ed8e71c54347d60b545877ea1de52a0de2ff7f0d72c494f44af782624edd01b8e45b5f6318c9577a73
 
 package() {
 	# The layer's usr/ is the package.

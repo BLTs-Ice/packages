@@ -5,7 +5,7 @@
 # checksum (`tools/pkgrepo orchard-release VERSION` writes both).
 pkgname=linux-orchard-generic-armv7
 _platform=generic-armv7
-pkgver=0
+pkgver=0.4.6
 pkgrel=0
 pkgdesc="orchard's Linux kernel, modules, device trees and initrd for 32-bit MediaTek MT8127 and Qualcomm MSM8974 boards"
 url="https://github.com/OrchardLinux/orchard"
@@ -31,6 +31,6 @@ package() {
 }
 
 sha512sums="
-00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000  platform-$_platform-$pkgver.tar.gz
+fac69de4e489b8fe1cb96f0c7bb12d71fb48939b2b96f8ed8e71c54347d60b545877ea1de52a0de2ff7f0d72c494f44af782624edd01b8e45b5f6318c9577a73  platform-$_platform-$pkgver.tar.gz
 47ca469dcbba17a569726363f0ff392336c679eda5d4c44602da938f17736990328f1887be6b3fa529aa64925ea53fff8edd1052b04f8a4e466c070c936b2174  $_key
 "
