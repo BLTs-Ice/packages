@@ -247,6 +247,21 @@ class Recipes(unittest.TestCase):
         self.assertEqual(pkgrepo.tracked_pkgver(source), '27.0.0.dev.232935.g2c1aa767d8d')
 
 
+def unreleased(packages, name):
+    """Copy NAME into PACKAGES as a package whose platform is in no orchard release yet: orchard UNRELEASED, zero sums."""
+    directory = packages / name
+    shutil.copytree(ROOT / 'packages' / name, directory)
+    source = json.loads((directory / 'source.json').read_text())
+    for path in directory.rglob('*'):
+        if path.is_file() and path.name != 'source.json':
+            text = path.read_text()
+            for key in ('sha256', 'sha512'):
+                text = text.replace(source[key], '0' * len(source[key]))
+            path.write_text(re.sub(r'^pkgver=.*$', 'pkgver=' + pkgrepo.UNRELEASED, text, flags=re.M))
+    zeroed = dict(source, orchard=pkgrepo.UNRELEASED, sha256='0' * 64, sha512='0' * 128)
+    (directory / 'source.json').write_text(json.dumps(zeroed, indent=2) + '\n')
+
+
 class Plan(unittest.TestCase):
     def plan(self, published, recorded=None):
         output = io.StringIO()
@@ -292,10 +307,18 @@ class Plan(unittest.TestCase):
         self.assertLessEqual({('omarchy-a', 'aarch64'), ('omarchy-a', 'armv7h')}, builds)
 
     def test_a_kernel_package_waiting_for_its_platforms_first_release_is_not_built(self):
-        # No orchard release has generic-armv7's layer yet; its dev kernel builds.
-        self.assertTrue(pkgrepo.waiting('linux-orchard-generic-armv7'))
-        self.assertFalse(pkgrepo.waiting('linux-orchard-apple-armv7'))
-        builds = {(b['package'], b['base']) for b in pkgrepo.json.loads(self.plan({})['all'])['include']}
+        # A platform in no orchard release yet (generic-armv7 until 0.4.6): its dev kernel builds.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        packages = Path(directory.name)
+        for path in (ROOT / 'packages').iterdir():
+            if path.name != 'linux-orchard-generic-armv7':
+                (packages / path.name).symlink_to(path)
+        unreleased(packages, 'linux-orchard-generic-armv7')
+        with mock.patch.object(pkgrepo, 'PACKAGES', packages):
+            self.assertTrue(pkgrepo.waiting('linux-orchard-generic-armv7'))
+            self.assertFalse(pkgrepo.waiting('linux-orchard-apple-armv7'))
+            builds = {(b['package'], b['base']) for b in pkgrepo.json.loads(self.plan({})['all'])['include']}
         self.assertNotIn('linux-orchard-generic-armv7', {name for name, _ in builds})
         for base in ('arch', 'alpine', 'debian'):
             self.assertIn(('linux-orchard-dev-generic-armv7', base), builds)
@@ -579,8 +602,8 @@ class Orchard(unittest.TestCase):
         self.assertEqual(self.fetched, [])
 
     def test_a_platform_newer_than_the_release_waits_for_one_that_has_it(self):
-        shutil.copytree(ROOT / 'packages/linux-orchard-generic-armv7', self.packages / 'linux-orchard-generic-armv7')
         waiting = 'linux-orchard-generic-armv7'
+        unreleased(self.packages, waiting)
         with self.releases('v9.1.0'), self.release('9.1.0'):
             # Its release has no platform-generic-armv7.tar.gz: the others move, it waits.
             self.assertEqual(self.bump(), 'moved=' + ' '.join(KERNELS) + '\n')
