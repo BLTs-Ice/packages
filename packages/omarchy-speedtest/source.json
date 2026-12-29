@@ -1,9 +1,9 @@
 {
   "repository": "omacom/omarchy-speedtest",
-  "track": "releases",
-  "tag": "v0.2.4",
-  "version": "0.2.4",
-  "commit": "d1115fc1440bcc856da68666c54149f1e0f0fd4b",
-  "url": "https://github.com/omacom/omarchy-speedtest/archive/d1115fc1440bcc856da68666c54149f1e0f0fd4b.tar.gz",
-  "sha256": "232a11e6ff4d5ddde4b5f5369cd1e3d99af3f73c2aa287440b703600f4ad0492"
+  "tag": "v0.2.5",
+  "version": "0.2.5",
+  "commit": "df11b5894e463fe86905ae4bca3e0d05d173b4e3",
+  "url": "https://github.com/omacom/omarchy-speedtest/archive/df11b5894e463fe86905ae4bca3e0d05d173b4e3.tar.gz",
+  "sha256": "4fdad145ad466de445f469857ca2da80568abf9c582be42916b5ac6aeb979614",
+  "track": "releases"
 }

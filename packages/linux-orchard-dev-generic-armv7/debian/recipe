@@ -1,0 +1,25 @@
+# orchard's dev kernel for generic-armv7, for Debian: the platform layer of orchard's newest dev
+# build, unchanged, with the maintainer scripts and triggers that run boot-entries.
+# ci/container-build-debian builds it. `tools/pkgrepo bump` moves it to a new dev build.
+pkgname=linux-orchard-dev-generic-armv7
+_tag=dev-20261229.1050
+_platform=generic-armv7
+pkgver=20261229.1050
+pkgrel=1
+pkgdesc="orchard's dev Linux kernel, modules, device trees and initrd for 32-bit MediaTek MT8127 and Qualcomm MSM8974 boards"
+url="https://github.com/OrchardLinux/orchard"
+arch="armhf"
+# One kernel package per system: they share the kernel's and the hardware defaults' files.
+# It carries the regulatory database.
+conflicts="linux-orchard-apple-armv7, linux-orchard-dev-apple-armv7, linux-orchard-generic-armv7, wireless-regdb"
+replaces="linux-orchard-apple-armv7, linux-orchard-dev-apple-armv7, linux-orchard-generic-armv7, wireless-regdb"
+provides="wireless-regdb"
+source="$url/releases/download/$_tag/platform-$_platform.tar.gz"
+sha512sum=c15eb3a67a11fcd94fa8b192fa5d43e698332d9ae6fe1a13f653f231327603e125351e26035320a9a64de8c3feb454c24fc4e4bb00828ba9abecfc332c40b825
+
+package() {
+	# The layer's usr/ is the package.
+	cp -a "$srcdir"/usr "$pkgdir"/
+	# The repository's key (keys/ of this repository): a system with orchard's kernel trusts it.
+	install -Dm644 "$keys/orchardlinux-packages.gpg" "$pkgdir/usr/share/keyrings/orchardlinux-packages.gpg"
+}

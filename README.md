@@ -46,7 +46,8 @@ packages are built for all four.
 | `omarchy-a` | yes | yes | Omarchy A's own files: the touch desktop, its configuration and system defaults, from [OrchardLinux/omarchy-a](https://github.com/OrchardLinux/omarchy-a), built with its Makefile. Follows its releases; nothing is built until its first release that builds this way. Conflicts with upstream Omarchy's `omarchy`. |
 | `linux-orchard-apple-16k`, `linux-orchard-apple-4k` | yes | - | orchard's kernel, modules, the boards' device trees, initrd and hardware defaults for A9 and later (16 KiB pages) or A7 to A8X: an orchard release's platform layer, installed unchanged by a plain PKGBUILD and APKBUILD; orchard's installer installs this package. Its pacman hooks (apk: scripts and trigger) run orchard's `boot-entries`, which keeps the system's boot entries current and the previous kernel as a fallback. The two conflict. |
 | `linux-orchard-apple-armv7` | - | yes | The same for the 32-bit boards (Alpine: `armv7`). |
-| `linux-orchard-dev-apple-16k`, `-4k`, `-armv7` | yes | yes | The dev channel of the same: the platform layer of orchard's newest dev build (every component built from the mains of orchard, linux and m1n1). Each conflicts with every kernel package of its platform, so a system has exactly one: installing it switches a tablet to dev kernels, installing `linux-orchard-PLATFORM` switches it back. |
+| `linux-orchard-generic-armv7` | - | yes | The same for the 32-bit boards a plain zImage boots, of any SoC maker: the Fire TV Stick 2nd generation (MediaTek MT8127) and the Galaxy S5 (Qualcomm MSM8974). Built from the first orchard release that has their platform layer; until then their systems take the dev package below. |
+| `linux-orchard-dev-apple-16k`, `-4k`, `-armv7`, `linux-orchard-dev-generic-armv7` | yes | yes | The dev channel of the same: the platform layer of orchard's newest dev build (every component built from the mains of orchard, linux and m1n1). Each conflicts with every kernel package of its platform, so a system has exactly one: installing it switches a tablet to dev kernels, installing `linux-orchard-PLATFORM` switches it back. |
 
 ### The edge repository
 
@@ -330,6 +331,13 @@ checksum in every recipe, which one command writes from the release's assets
 tools/pkgrepo orchard-release v0.4.0
 ```
 
+A kernel package for a platform no orchard release has yet is pinned to
+orchard `0` (source.json `"orchard": "0"`, its recipes' checksums all zeros,
+pkgver `0`): it is not built, and the first release that has its
+`platform-PLATFORM.tar.gz` moves it like the others. A release without that
+layer leaves it waiting; one without a platform that was released before
+fails.
+
 **orchard's dev kernels.** `linux-orchard-dev-PLATFORM` has the same recipes,
 fetching `platform-PLATFORM.tar.gz` of orchard's newest dev build (a
 pre-release `dev-YYYYMMDD.HHMM`; source.json `"dev"`), whose stamp is the
@@ -370,7 +378,7 @@ Nobody moves a pin by hand. When a release is published, the package that
 carries it moves on its own, and tablets get it with the next update:
 
 - an **orchard** release moves the kernel packages
-  (`linux-orchard-apple-16k`, `-4k`, `-armv7`) to that release;
+  (`linux-orchard-apple-16k`, `-4k`, `-armv7`, `linux-orchard-generic-armv7`) to that release;
 - an **orchard dev build** with a changed platform layer moves the dev kernel
   packages (`linux-orchard-dev-*`) to it;
 - an **Omarchy A** release moves the `omarchy-a` package to that release;

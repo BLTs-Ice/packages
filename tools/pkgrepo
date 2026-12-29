@@ -61,7 +61,9 @@ extra repository: Qt's private API ties QtQuick to qt6-base's exact version.
 Its archive must match the SHA-256 Qt publishes beside it, and the patches must
 apply. orchard's kernel packages (linux-orchard-PLATFORM) repack an orchard
 release's platform layer; `orchard-release` is their bump, and `bump` runs it
-for orchard's newest release. The dev kernel packages (linux-orchard-dev-PLATFORM,
+for orchard's newest release. One whose platform no release has yet is pinned
+to orchard 0 (checksums of zeros): it is not built, and the first release with
+its layer moves it. The dev kernel packages (linux-orchard-dev-PLATFORM,
 source.json "dev") repack the layer of orchard's newest dev build, a pre-release
 dev-YYYYMMDD.HHMM whose stamp is their pkgver; `orchard-dev` is their bump, and
 `bump` runs it too. A dev build whose layer is the pinned one moves nothing, so
@@ -633,10 +635,15 @@ def tree_digest(directory):
     return entries.hexdigest()
 
 
+# The pin of an orchard kernel package whose platform no orchard release has yet (its recipes' checksums are zeros).
+UNRELEASED = '0'
+
+
 def waiting(name):
-    """A package that follows its source's releases and has none pinned yet (omarchy-a before its first)."""
+    """A package that follows its source's releases and has none pinned yet (omarchy-a before its first), or
+    an orchard kernel package whose platform is in no orchard release yet (pinned to orchard UNRELEASED)."""
     source = pin(name)
-    return source.get('track') == 'releases' and 'tag' not in source
+    return (source.get('track') == 'releases' and 'tag' not in source) or source.get('orchard') == UNRELEASED
 
 
 def record(args):
@@ -1112,7 +1119,8 @@ def orchard_move(version, kernels):
 
     Each package repacks its platform's layer, an asset of that release, unchanged; its
     sha256 comes from the release's SHA256SUMS and is checked against the download, which
-    also gives apk's sha512. A package already at VERSION or newer stays: never backwards.
+    also gives apk's sha512. A package already at VERSION or newer stays: never backwards. One
+    waiting for its platform's first release (UNRELEASED) stays until a release has its layer.
     """
     behind = [name for name in kernels if vercmp(version, pin(name)['orchard']) > 0]
     for name in sorted(set(kernels) - set(behind)):
@@ -1132,9 +1140,14 @@ def orchard_move(version, kernels):
     for line in listing.splitlines():
         digest, _, filename = line.partition('  ')
         sums[filename.removeprefix('./')] = digest
+    moved = []
     for name in behind:
         source = pin(name)
         asset = source['asset']
+        if asset not in sums and waiting(name):
+            # A platform newer than this release: the first release that has its layer moves it.
+            print(f'{name}: orchard v{version} has no {asset} yet; waiting for a release that has it')
+            continue
         if asset not in sums:
             fail(f'{name}: orchard v{version} has no {asset}')
         data = fetch(f'{base_url}/{asset}')
@@ -1153,7 +1166,8 @@ def orchard_move(version, kernels):
             built['path'].write_text(text)
         (PACKAGES / name / 'source.json').write_text(json.dumps(updated, indent=2) + '\n')
         print(f'{name}: orchard {source["orchard"]} -> {version}')
-    return behind
+        moved.append(name)
+    return moved
 
 
 DEV_TAG = re.compile(r'dev-([0-9]{8}[.][0-9]{4})')
