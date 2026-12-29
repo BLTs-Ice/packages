@@ -4,6 +4,10 @@ set -euo pipefail
 
 cd /usr/lib/cellular
 sha256sum --quiet -c SHA256SUMS
+# Check each modem profile in the installed package, including the XMM7360 and XMM7560.
+for board in d101 d111 d201 d211 d221 n841; do
+  test -s "devices/$board/modem.json"
+done
 test -x /usr/bin/cellular
 test ! -L /usr/bin/cellular
 test -x ./cellulard
@@ -45,5 +49,6 @@ grep -Fq '"enabled_marker": false' <<<"$report"
 grep -Fq '"control_socket": false' <<<"$report"
 grep -Fq '"service": {}' <<<"$report"
 timeout -k 2 10 ./cellulard --check
+test -x out/ike/charon
 test -x out/voice/cellular-voice
 timeout -k 2 10 out/voice/cellular-ims-media --selftest
