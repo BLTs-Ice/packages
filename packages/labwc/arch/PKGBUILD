@@ -21,7 +21,7 @@ pkgname=labwc
 _commit=97f28877a343e062f3178d201f0248cd9c2610cf
 epoch=1
 pkgver=0.20.2
-pkgrel=33
+pkgrel=34
 pkgdesc='stacking wayland compositor with look and feel from openbox, with OrchardLinux tablet patches'
 url="https://github.com/labwc/labwc"
 arch=('aarch64' 'armv7h')
@@ -88,6 +88,7 @@ _patches=(
   0026-no-layer-surface-on-button-press.patch
   0027-session-lock-skip-minimized.patch
   0028-squeeze-hidden-apps.patch
+  0029-unlock-reapply-layout.patch
 )
 source=("labwc-${_commit}.tar.gz::https://codeload.github.com/labwc/labwc/tar.gz/${_commit}"
         "${_patches[@]}")
@@ -119,7 +120,8 @@ sha256sums=('022676dbcbf6b6206b97d7bac8a339c8a0203e3e99693107c15b5a6183e4b0ea'
             '387fd80114c1a07bebe1325177f2e3b98f4a24f8cbddc366501fb0c0202be496'
             'a7eb4e36296bcb1a7d903ee1dca1b76c5d1f8452ca40b58811a85bc9d6495c2d'
             '4b13a0a7c667df955a82a3e0c6eff4b02c86b43faee9f55ebcaae9776279555f'
-            'a1357631416ad1f896a680fc4b99d9d4050c266173d5f4da091596ffde176051')
+            'a1357631416ad1f896a680fc4b99d9d4050c266173d5f4da091596ffde176051'
+            '5c890287dd60a2596337529e0b2fa4f03077669014b430e7571c901f19beb2b5')
 
 prepare() {
   local patch
@@ -165,6 +167,8 @@ check() {
   python3 "${startdir}/test-session-lock-minimized.py" "labwc-${_commit}"
   # A hidden app is squeezed, and one in use is not (0028).
   python3 "${startdir}/test-squeeze.py" "labwc-${_commit}"
+  # Unlocking re-applies layout geometry for non-floating views (0029).
+  python3 "${startdir}/test-unlock-reapply-layout.py" "labwc-${_commit}"
 }
 
 package() {

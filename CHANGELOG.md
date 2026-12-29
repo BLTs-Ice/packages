@@ -19,6 +19,13 @@ to `main` publishes every changed version at once, so when merging, rename
   `BLTs-Ice/cellular`. The service keeps its settings across channel changes.
   Devices on the stable channel keep the pinned provider.
 
+### labwc 1:0.20.2-34
+
+- Re-apply layout geometry for mapped non-floating views on session unlock and
+  re-send a configure when an earlier one timed out while occluded, so a
+  maximized app rotated while locked or asleep no longer wakes at half-screen
+  landscape dimensions in portrait.
+
 ### linux-orchard-dev-generic-armv7 20261228.1108-1, linux-orchard-generic-armv7 (new)
 
 - The Fire TV Stick 2nd generation and the Galaxy S5 get kernel updates. Their
