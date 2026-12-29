@@ -64,7 +64,7 @@ to `main` publishes every changed version at once, so when merging, rename
   has tried it on a phone yet.
 - Restart the phone after this update.
 
-### cellular-intel 0.r1798403912.gb0c0dad23700-1
+### cellular-intel 0.r1798542073.gcb41c5cc3bde-1
 
 - The service can start the Intel modem in the iPhone 7 and 7 Plus with a
   kernel that exposes its PCI slot (OrchardLinux/linux#510). It keeps the
@@ -74,6 +74,12 @@ to `main` publishes every changed version at once, so when merging, rename
   rejects truncated provisioning records and records with trailing bytes.
 - On modems that omit the SIM's identity, the service now reads it from
   the card to set up mobile data.
+- For VoLTE and Wi-Fi Calling, the service can read the IMS identity from
+  the SIM's ISIM application and register on equivalent home networks
+  listed by the SIM. It keeps two- and three-digit network codes distinct.
+  Roaming still blocks registration.
+- Registration handles longer lists of IMS proxies and more operator
+  authentication and routing options.
 
 ### labwc 1:0.20.2-33
 
