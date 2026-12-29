@@ -66,11 +66,11 @@ The `Follow sources` workflow checks for new commits every 20 minutes.
 | `ladybird-dev` | `orchard` of [OrchardLinux/ladybird](https://github.com/OrchardLinux/ladybird) | `ladybird` |
 
 Each twin builds for the same architectures as its package. It **provides**,
-**conflicts with** and **replaces** that package, so `pacman -Syu` offers to
-switch installed packages to their twins on Edge. Their dependants stay
-installed. The version combines a base version, the commit count on the
-followed branch and its hash (`0.4.10.1191.gfa0637d0d5b`). Cellular starts
-at `0.1.0` from its Cargo manifest until a newer release is available.
+**conflicts with** and **replaces** that package. Select the twin by name
+when switching to Edge. Dependencies stay satisfied. The version combines
+a base version, the commit count on the tracked branch and its hash
+(`0.4.10.1191.gfa0637d0d5b`). Cellular starts at `0.1.0` from its Cargo
+manifest until a newer release is available.
 
 The dev kernel packages (`linux-orchard-dev-*`) stay in `[orchard]`: every
 channel uses them. `mesa-dev` builds as `mesa` does (compiler cache, time
@@ -222,7 +222,10 @@ pacman -Syu omarchy-a-dev omaweb-dev omacam-dev omactivity-dev mesa-dev ladybird
 ```
 
 On aarch64, include `cellular-intel-dev` if `cellular-intel` is installed.
-Both use the same service, activation ticket and settings.
+On a device already using Edge, run `pacman -Syu cellular-intel-dev` once
+to switch providers. With `[orchard]` listed first, a plain `pacman -Syu` can
+keep the stable package. Subsequent updates follow the installed twin.
+Both packages use the same service, activation ticket and settings.
 
 To return to releases, remove the `[orchard-edge]` entry and run
 `pacman -Syu omarchy-a omaweb omacam omactivity mesa ladybird`. Include

@@ -14,9 +14,9 @@ to `main` publishes every changed version at once, so when merging, rename
 
 ### cellular-intel-dev 0.1.0.120.gcb41c5cc3bd-1 (new)
 
-- On aarch64 devices using `[orchard-edge]`, a system update replaces an
-  installed `cellular-intel` with the latest packaged build from
-  `BLTs-Ice/cellular`'s `main` branch. The service keeps its settings.
+- On aarch64, `cellular-intel-dev` is available in `[orchard-edge]`.
+  Select it to follow the latest packaged build from the `main` branch of
+  `BLTs-Ice/cellular`. The service keeps its settings across channel changes.
   Devices on the stable channel keep the pinned provider.
 
 ### linux-orchard-dev-generic-armv7 20261228.1108-1, linux-orchard-generic-armv7 (new)
