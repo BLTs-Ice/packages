@@ -7,8 +7,8 @@
 # ../source.json).
 
 pkgname=omarchy-speedtest
-_commit=d1115fc1440bcc856da68666c54149f1e0f0fd4b
-pkgver=0.2.4
+_commit=df11b5894e463fe86905ae4bca3e0d05d173b4e3
+pkgver=0.2.5
 pkgrel=1
 pkgdesc="Omarchy's network speed test client for speed.omarchy.org"
 arch=('armv7h')
@@ -16,7 +16,7 @@ url='https://github.com/omacom/omarchy-speedtest'
 license=('MIT')
 makedepends=('go')
 source=("omarchy-speedtest-${_commit}.tar.gz::${url}/archive/${_commit}.tar.gz")
-sha256sums=('232a11e6ff4d5ddde4b5f5369cd1e3d99af3f73c2aa287440b703600f4ad0492')
+sha256sums=('4fdad145ad466de445f469857ca2da80568abf9c582be42916b5ac6aeb979614')
 
 build() {
   cd "omarchy-speedtest-${_commit}"
