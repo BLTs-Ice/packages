@@ -992,7 +992,8 @@ class KeptKernels(unittest.TestCase):
 
 class Edge(unittest.TestCase):
     """[orchard-edge]: the -dev twins, built from their source's main."""
-    TWINS = ['ladybird-dev', 'mesa-dev', 'omacam-dev', 'omactivity-dev', 'omarchy-a-dev', 'omaweb-dev']
+    TWINS = ['cellular-intel-dev', 'ladybird-dev', 'mesa-dev', 'omacam-dev', 'omactivity-dev',
+             'omarchy-a-dev', 'omaweb-dev']
 
     def test_the_twins_are_orchard_edges_and_nothing_else_is(self):
         self.assertEqual(pkgrepo.twins(), self.TWINS)
@@ -1018,6 +1019,18 @@ class Edge(unittest.TestCase):
             self.assertEqual(pkgrepo.recipe(name)['arch'], pkgrepo.recipe(release)['arch'])
             self.assertIn(release, pkgrepo.relations(name, 'aarch64')[1])
             self.assertEqual(pkgrepo.recipe(name)['pkgver'], pkgrepo.tracked_pkgver(pkgrepo.pin(name)))
+
+    def test_cellular_edge_tracks_the_provider_and_builds_only_for_aarch64(self):
+        name = 'cellular-intel-dev'
+        self.assertEqual(pkgrepo.selected_twins('BLTs-Ice/cellular'), [name])
+        self.assertEqual(pkgrepo.pin(name)['branch'], 'main')
+        self.assertEqual(pkgrepo.pin(name)['twin'], 'cellular-intel')
+        self.assertEqual(pkgrepo.repository_of('cellular-intel'), 'orchard')
+        published = Plan.everything(None)
+        self.assertNotIn(name, published['arch', 'armv7h', pkgrepo.EDGE])
+        del published['arch', 'aarch64', pkgrepo.EDGE][name]
+        builds = json.loads(Plan.plan(None, published)['all'])['include']
+        self.assertEqual([(b['package'], b['base'], b['arch']) for b in builds], [(name, 'arch', 'aarch64')])
 
     def test_mesa_dev_builds_as_mesa_and_takes_its_place(self):
         # mesa's build settings: compiler cache (its cache to start from), time limit, kept local build.

@@ -1,0 +1,10 @@
+{
+  "twin": "cellular-intel",
+  "repository": "BLTs-Ice/cellular",
+  "branch": "main",
+  "version": "0.1.0",
+  "revision": 120,
+  "commit": "cb41c5cc3bde0ba4677f47f6fd8b29500f678de6",
+  "url": "https://github.com/BLTs-Ice/cellular/archive/cb41c5cc3bde0ba4677f47f6fd8b29500f678de6.tar.gz",
+  "sha256": "69b4bfd52569edb5267da7b4ee90f94af8aff8098ecc046c8b0e32d2ce5ddbe5"
+}

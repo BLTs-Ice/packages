@@ -51,10 +51,9 @@ packages are built for all four.
 
 ### The edge repository
 
-`[orchard-edge]` holds only the **-dev twins**: our own apps and Mesa built from their
-source's `main` (Ladybird: its `orchard` branch) instead of its releases, as
-upstream Omarchy's edge channel has `omarchy-dev`. Each follows its branch
-within about 20 minutes.
+`[orchard-edge]` holds the **-dev twins** of the packages below. They follow
+their source's `main` branch, except for Ladybird, which follows `orchard`.
+The `Follow sources` workflow checks for new commits every 20 minutes.
 
 | Package | Built from | Twin of |
 |---|---|---|
@@ -62,16 +61,17 @@ within about 20 minutes.
 | `omaweb-dev` | `main` of [OrchardLinux/omaweb](https://github.com/OrchardLinux/omaweb) | `omaweb` |
 | `omacam-dev` | `main` of [OrchardLinux/camera](https://github.com/OrchardLinux/camera) | `omacam` |
 | `omactivity-dev` | `main` of [OrchardLinux/omactivity](https://github.com/OrchardLinux/omactivity) | `omactivity` |
+| `cellular-intel-dev` | `main` of [BLTs-Ice/cellular](https://github.com/BLTs-Ice/cellular) | `cellular-intel` (aarch64 only) |
 | `mesa-dev` | `main` of [OrchardLinux/mesa](https://github.com/OrchardLinux/mesa) | `mesa` |
 | `ladybird-dev` | `orchard` of [OrchardLinux/ladybird](https://github.com/OrchardLinux/ladybird) | `ladybird` |
 
-Each is built for every architecture its package is (aarch64 and armv7h). A
-twin **provides** its package at its own version and **conflicts** with it, so
-installing it swaps the release package out and everything that depends on
-that package stays installed; installing the release package again swaps it
-back. Twins never `replace` anything: a tablet only gets one by asking for it.
-Its version is the source's newest release, the commit's number on `main`
-and its hash (`0.4.10.1191.gfa0637d0d5b`), so every new commit is an update.
+Each twin builds for the same architectures as its package. It **provides**,
+**conflicts with** and **replaces** that package, so `pacman -Syu` offers to
+switch installed packages to their twins on Edge. Their dependants stay
+installed. The version combines a base version, the commit count on the
+followed branch and its hash (`0.4.10.1191.gfa0637d0d5b`). Cellular starts
+at `0.1.0` from its Cargo manifest until a newer release is available.
+
 The dev kernel packages (`linux-orchard-dev-*`) stay in `[orchard]`: every
 channel uses them. `mesa-dev` builds as `mesa` does (compiler cache, time
 limit, kept local build), keeps its epoch (`1:`) and provides and conflicts
@@ -218,12 +218,16 @@ Server = https://github.com/OrchardLinux/packages/releases/download/orchard-edge
 ```
 
 ```sh
-pacman -Sy omarchy-a-dev omaweb-dev omacam-dev omactivity-dev mesa-dev ladybird-dev   # answer yes to removing each release package
+pacman -Syu omarchy-a-dev omaweb-dev omacam-dev omactivity-dev mesa-dev ladybird-dev   # answer yes to removing each release package
 ```
 
-Back to releases: `pacman -S omarchy-a omaweb omacam omactivity mesa ladybird`, then remove
-the `[orchard-edge]` entry. It is signed like `[orchard]`, with the same key
-(its unsigned release is `repo-edge-$arch`).
+On aarch64, include `cellular-intel-dev` if `cellular-intel` is installed.
+Both use the same service, activation ticket and settings.
+
+To return to releases, remove the `[orchard-edge]` entry and run
+`pacman -Syu omarchy-a omaweb omacam omactivity mesa ladybird`. Include
+`cellular-intel` if you installed `cellular-intel-dev`. Both repositories
+use the same signing key. The unsigned Edge release is `repo-edge-$arch`.
 
 A test tablet installed before kernel packages takes its kernel package once with
 `pacman -S --overwrite '/usr/*' linux-orchard-PLATFORM` (Alpine: `apk add linux-orchard-PLATFORM`).
@@ -389,10 +393,8 @@ carries it moves on its own, and tablets get it with the next update:
   (`packages/wpewebkit/keys/`) and every patch of the recipe still applies.
   When one does not, the *Follow sources* run fails with the reason and
   nothing moves until the recipe is fixed (its PKGBUILD says how);
-- a new commit on the followed branch of a source with a -dev twin (the `main`
-  of omarchy-a, omaweb, camera and omactivity, Ladybird's `orchard`) moves that
-  twin in `[orchard-edge]`; `[orchard]` does
-  not change.
+- a new commit on a [twin's tracked branch](#the-edge-repository) updates
+  that twin in `[orchard-edge]`. The pin in `[orchard]` stays in place.
 
 How: the workflow *Follow sources* moves the pin (commit or orchard version,
 checksums, `pkgver`), commits that to `main` and starts the build, which builds

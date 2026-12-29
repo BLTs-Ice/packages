@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The Edge package must satisfy the stable name and pass the same installed checks.
+set -euo pipefail
+
+pacman -Q cellular-intel-dev
+pacman -T cellular-intel
+exec bash "$(dirname "$0")/../arch/installed"
